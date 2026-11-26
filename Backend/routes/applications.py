@@ -40,6 +40,7 @@ def get_pending_applications(username):
             conn.close()
     return applications
 
+
 def get_approved_applications(username):
     applications = []
     conn = None
@@ -50,16 +51,12 @@ def get_approved_applications(username):
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT a.app_id,
+                       a.sponsor_id,
                        s.sponsor_name,
                        a.state,
                        (SELECT MAX(l.datetime)
                         FROM DriverAppLog l
-                        WHERE l.app_id = a.app_id) AS decided,
-                       CASE
-                           WHEN d.application_status = 'Approved'
-                           AND d.sponsor_id = a.sponsor_id
-                           THEN 1 ELSE 0
-                       END AS is_current_sponsor
+                        WHERE l.app_id = a.app_id) AS decided
                 FROM DriverApp a
                 JOIN DriverUser d ON a.driver_id = d.driver_id
                 JOIN UserAccount u ON d.user_id = u.user_id
@@ -79,6 +76,7 @@ def get_approved_applications(username):
             conn.close()
 
     return applications
+
 
 def get_rejected_applications(username):
     applications = []
@@ -331,10 +329,13 @@ def approve_application(username, app_id):
             cur.execute("UPDATE DriverApp SET state = 'approved' WHERE app_id = %s", (app_id,))
             # DriverUser holds a single sponsor_id, so joining this program moves the driver to this sponsor
             cur.execute("""
-                UPDATE DriverUser
-                SET application_status = 'Approved', sponsor_id = %s
-                WHERE driver_id = %s
-            """, (sponsor_id, application['driver_id']))
+                INSERT INTO DriverSponsor (driver_id, sponsor_id, points, status)
+                VALUES (%s, %s, 0, 'Active')
+                ON DUPLICATE KEY UPDATE status = 'Active'
+            """, (application['driver_id'], sponsor_id))
+            cur.execute("""
+                UPDATE DriverUser SET application_status = 'Approved' WHERE driver_id = %s
+            """, (application['driver_id'],))
         conn.commit()
         return True
     except Exception:
@@ -342,6 +343,7 @@ def approve_application(username, app_id):
         raise
     finally:
         conn.close()
+
 
 def reject_application(username, app_id, reason):
     reason = (reason or '').strip()
@@ -449,6 +451,7 @@ def approve_sponsor_application(app_id):
         application = get_sponsor_application(session['username'], app_id)
         return render_template('sponsor_application.html', application=application, error=str(exc)), 409
     return redirect('/sponsor/applications?approved=1')
+
 
 @applications_bp.route('/sponsor/applications/<int:app_id>/reject', methods=['POST'])
 def reject_sponsor_application(app_id):
