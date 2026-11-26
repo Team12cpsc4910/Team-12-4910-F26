@@ -31,7 +31,8 @@ def validate_account(data, role):
         raise AccountValidationError('Password must contain at least 1 number.')
     if password != data.get('confirm_password'):
         raise AccountValidationError('Passwords do not match.')
-        
+
+
 # Driver self-registration does not mean an application was submitted.
 # Sponsors can still create already-approved drivers directly.
 def create_account(data, role, *, allow_new_company=False, driver_status='Not Applied'):
@@ -61,8 +62,19 @@ def create_account(data, role, *, allow_new_company=False, driver_status='Not Ap
                         (data['username'], data['email'], hashed, role))
             user_id = cur.lastrowid
             if role == 'Driver':
-                cur.execute("INSERT INTO DriverUser (user_id, sponsor_id, points, application_status, first_name, last_name) VALUES (%s, %s, 0, %s, %s, %s)",
-                            (user_id, sponsor_id, driver_status, data['first_name'], data['last_name']))
+                cur.execute(
+                    "INSERT INTO DriverUser (user_id, application_status, first_name, last_name) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (user_id, driver_status, data['first_name'], data['last_name']))
+                driver_id = cur.lastrowid
+                # Only create a sponsorship row when a sponsor was chosen. Self-registration
+                # leaves the sponsorship Inactive until the sponsor approves the application.
+                if sponsor_id:
+                    cur.execute(
+                        "INSERT INTO DriverSponsor (driver_id, sponsor_id, points, status) "
+                        "VALUES (%s, %s, 0, %s)",
+                        (driver_id, sponsor_id,
+                         'Active' if driver_status == 'Approved' else 'Inactive'))
             elif role == 'Sponsor':
                 cur.execute('INSERT INTO SponsorUser (user_id, sponsor_id, first_name, last_name) VALUES (%s, %s, %s, %s)',
                             (user_id, sponsor_id, data['first_name'], data['last_name']))
