@@ -56,6 +56,56 @@ def load_user():
         g.user = None
 
 
+def load_driver_sponsorship():
+    """Resolve the logged-in driver's active sponsorship for this request.
+
+    Populates g.driver, g.driver_sponsorships, g.active_sponsor. Non-drivers
+    get empty/None values so every template can safely reference the context keys.
+    Falls back to the first active sponsorship when the session has no pick
+    (or the pick is no longer active).
+    """
+    g.active_sponsor = None
+    g.driver_sponsorships = []
+    g.driver = None
+
+    if not g.user or g.user['user_type'] != 'Driver':
+        return
+
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT driver_id, first_name, last_name, application_status "
+                "FROM DriverUser WHERE user_id = %s",
+                (g.user['user_id'],))
+            row = cur.fetchone()
+            if not row:
+                return
+            g.driver = dict(row)
+
+            cur.execute(
+                """
+                SELECT ds.driver_sponsor_id, ds.sponsor_id, ds.points, ds.status,
+                       s.sponsor_name
+                FROM DriverSponsor ds
+                JOIN Sponsor s ON ds.sponsor_id = s.sponsor_id
+                WHERE ds.driver_id = %s AND ds.status = 'Active'
+                ORDER BY ds.joined_at
+                """,
+                (row['driver_id'],))
+            g.driver_sponsorships = cur.fetchall()
+
+        picked = session.get('active_sponsor_id')
+        active = next(
+            (r for r in g.driver_sponsorships if r['sponsor_id'] == picked), None)
+        if not active and g.driver_sponsorships:
+            active = g.driver_sponsorships[0]
+            session['active_sponsor_id'] = active['sponsor_id']
+        g.active_sponsor = active
+    finally:
+        conn.close()
+
+
 def login_required(view):
     @wraps(view)
     def wrapped_view(*args, **kwargs):
