@@ -28,33 +28,16 @@ END//
 
 --DRIVER POINT CHANGE
 CREATE TRIGGER log_points_change
-AFTER UPDATE ON Team12_DB.DriverUser
+AFTER UPDATE ON Team12_DB.DriverSponsor
 FOR EACH ROW
 BEGIN
     IF OLD.points <> NEW.points THEN
-        IF (NEW.points - OLD.points) > 0 THEN
-            INSERT INTO Team12_DB.PointChangeLog (
-                driver_id,
-                points_change,
-                reason
-            )
-            VALUES (
-                NEW.driver_id,
-                NEW.points - OLD.points,
-                'Points added'
-            );
-        ELSE
-            INSERT INTO Team12_DB.PointChangeLog (
-                driver_id,
-                points_change,
-                reason
-            )
-            VALUES (
-                NEW.driver_id,
-                NEW.points - OLD.points,
-                'Points removed'
-            );
-        END IF;
+        INSERT INTO Team12_DB.PointChangeLog (driver_sponsor_id, points_change, reason)
+        VALUES (
+            NEW.driver_sponsor_id,
+            NEW.points - OLD.points,
+            IF(NEW.points > OLD.points, 'Points added', 'Points removed')
+        );
     END IF;
 END//
 
