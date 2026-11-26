@@ -33,10 +33,15 @@ def get_sponsor_drivers(username):
             sponsor_id = find_sponsor_id(cur, username)
             if sponsor_id:
                 cur.execute("""
-                    SELECT d.driver_id, d.first_name, d.last_name, d.points, d.application_status
-                    FROM DriverUser d
-                    WHERE d.sponsor_id = %s
-                        AND d.application_status IN ('Approved', 'Dropped')
+                    SELECT d.driver_id, d.first_name, d.last_name, ds.points,
+                           CASE ds.status
+                               WHEN 'Active'   THEN 'Approved'
+                               WHEN 'Inactive' THEN 'Dropped'
+                               ELSE ds.status
+                           END AS application_status
+                    FROM DriverSponsor ds
+                    JOIN DriverUser d ON d.driver_id = ds.driver_id
+                    WHERE ds.sponsor_id = %s AND ds.status IN ('Active', 'Inactive')
                     ORDER BY d.last_name, d.first_name
                 """, (sponsor_id,))
                 drivers = cur.fetchall()
@@ -58,13 +63,20 @@ def get_sponsor_driver(username, driver_id):
             if not sponsor_id:
                 return None, []
             cur.execute("""
-                SELECT d.driver_id, d.first_name, d.last_name, d.points, d.application_status,
-                       u.username, u.email, u.account_locked, s.sponsor_name
+                SELECT d.driver_id, d.first_name, d.last_name, ds.points,
+                       CASE ds.status
+                           WHEN 'Active'   THEN 'Approved'
+                           WHEN 'Inactive' THEN 'Dropped'
+                           ELSE ds.status
+                       END AS application_status,
+                       u.username, u.email, u.account_locked, s.sponsor_name,
+                       ds.driver_sponsor_id
                 FROM DriverUser d
                 JOIN UserAccount u ON d.user_id = u.user_id
-                JOIN Sponsor s ON d.sponsor_id = s.sponsor_id
-                WHERE d.driver_id = %s AND d.sponsor_id = %s
-                    AND d.application_status IN ('Approved', 'Dropped')
+                JOIN DriverSponsor ds ON ds.driver_id = d.driver_id
+                JOIN Sponsor s ON ds.sponsor_id = s.sponsor_id
+                WHERE d.driver_id = %s AND ds.sponsor_id = %s
+                  AND ds.status IN ('Active', 'Inactive')
             """, (driver_id, sponsor_id))
             driver = cur.fetchone()
             if not driver:
@@ -176,41 +188,30 @@ def change_driver_points(username, driver_id, points, reason, *, deduct=False):
 
             # Locking the driver row keeps two point changes for the same driver from interleaving
             cur.execute("""
-                SELECT application_status, points FROM DriverUser
+                SELECT driver_sponsor_id, points, status
+                FROM DriverSponsor
                 WHERE driver_id = %s AND sponsor_id = %s
                 FOR UPDATE
             """, (driver_id, sponsor_user['sponsor_id']))
-            driver = cur.fetchone()
-            if not driver:
+            ds = cur.fetchone()
+            if not ds:
                 return False
-            if driver['application_status'] != 'Approved':
-                raise PointsError(f"Points can only be {'deducted from' if deduct else 'added to'} approved drivers.")
-            # DriverUser.points has CHECK (points >= 0), so a deduction can't overdraw the balance
-            if driver['points'] + change < 0:
-                raise PointsError(f"This driver only has {driver['points']} points, so you can't deduct {points}.")
+            if ds['status'] != 'Active':
+                raise PointsError(f"Points can only be {'deducted from' if deduct else 'added to'} active drivers.")
+            if ds['points'] + change < 0:
+                raise PointsError(f"This driver only has {ds['points']} points, so you can't deduct {points}.")
 
-            cur.execute('SELECT COALESCE(MAX(point_log_id), 0) AS last_id FROM PointChangeLog WHERE driver_id = %s',
-                        (driver_id,))
-            last_id = cur.fetchone()['last_id']
-
-            cur.execute('UPDATE DriverUser SET points = points + %s WHERE driver_id = %s', (change, driver_id))
+            cur.execute("""
+                UPDATE DriverSponsor SET points = points + %s
+                WHERE driver_sponsor_id = %s
+            """, (change, ds['driver_sponsor_id']))
 
             # The log_points_change trigger (if installed) logs a generic "Points added"/"Points removed"
             # row with no reason or sponsor user. Fill those in on that row; otherwise write the log row here.
             cur.execute("""
-                SELECT point_log_id FROM PointChangeLog
-                WHERE driver_id = %s AND point_log_id > %s
-                ORDER BY point_log_id DESC LIMIT 1
-            """, (driver_id, last_id))
-            logged = cur.fetchone()
-            if logged:
-                cur.execute('UPDATE PointChangeLog SET reason = %s, sponsor_user_id = %s WHERE point_log_id = %s',
-                            (reason, sponsor_user['sponsor_user_id'], logged['point_log_id']))
-            else:
-                cur.execute("""
-                    INSERT INTO PointChangeLog (driver_id, sponsor_user_id, points_change, reason)
-                    VALUES (%s, %s, %s, %s)
-                """, (driver_id, sponsor_user['sponsor_user_id'], change, reason))
+                INSERT INTO PointChangeLog (driver_id, sponsor_user_id, points_change, reason)
+                VALUES (%s, %s, %s, %s)
+            """, (driver_id, sponsor_user['sponsor_user_id'], change, reason))
         conn.commit()
         return True
     except Exception:
@@ -238,17 +239,30 @@ def drop_driver(username, driver_id):
             if not sponsor_id:
                 return False
             cur.execute("""
-                SELECT application_status FROM DriverUser
+                SELECT status FROM DriverSponsor
                 WHERE driver_id = %s AND sponsor_id = %s
                 FOR UPDATE
             """, (driver_id, sponsor_id))
-            driver = cur.fetchone()
-            if not driver:
+            ds = cur.fetchone()
+            if not ds:
                 return False
-            if driver['application_status'] != 'Approved':
-                raise DropError('Only approved drivers in your program can be dropped.')
+            if ds['status'] != 'Active':
+                raise DropError('Only active drivers in your program can be dropped.')
 
-            cur.execute("UPDATE DriverUser SET application_status = 'Dropped' WHERE driver_id = %s", (driver_id,))
+            cur.execute("""
+                UPDATE DriverSponsor SET status = 'Inactive'
+                WHERE driver_id = %s AND sponsor_id = %s
+            """, (driver_id, sponsor_id))
+
+            # Cache the drop on DriverUser only when this was the driver's last active program
+            cur.execute("""
+                SELECT 1 FROM DriverSponsor WHERE driver_id = %s AND status = 'Active' LIMIT 1
+            """, (driver_id,))
+            if not cur.fetchone():
+                cur.execute("""
+                    UPDATE DriverUser SET application_status = 'Dropped'
+                    WHERE driver_id = %s AND application_status = 'Approved'
+                """, (driver_id,))
         conn.commit()
         return True
     except Exception:
@@ -271,9 +285,11 @@ def update_driver_info(username, driver_id, values):
                 return False
             # Same drivers the profile page shows: this sponsor's approved or dropped drivers
             cur.execute("""
-                SELECT user_id FROM DriverUser
-                WHERE driver_id = %s AND sponsor_id = %s
-                    AND application_status IN ('Approved', 'Dropped')
+                SELECT d.user_id
+                FROM DriverUser d
+                JOIN DriverSponsor ds ON ds.driver_id = d.driver_id
+                WHERE d.driver_id = %s AND ds.sponsor_id = %s
+                  AND ds.status IN ('Active', 'Inactive')
                 FOR UPDATE
             """, (driver_id, sponsor_id))
             driver = cur.fetchone()
