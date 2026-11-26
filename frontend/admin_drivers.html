@@ -61,7 +61,7 @@
             </thead>
             <tbody id="driver-rows">
               {% for driver in drivers %}
-              <tr data-search="{{ (driver.first_name ~ ' ' ~ driver.last_name ~ ' ' ~ driver.username ~ ' ' ~ (driver.sponsor_name or '')) | lower }}">
+              <tr data-search="{{ (driver.first_name ~ ' ' ~ driver.last_name ~ ' ' ~ driver.username ~ ' ' ~ (driver.all_sponsor_names or driver.sponsor_name or '')) | lower }}">
                 <td data-label="Driver">
                   <span class="person-cell">
                     <span class="app-icon avatar-initials {{ 'is-muted' if driver.account_locked else 'is-approved' }}" aria-hidden="true">
@@ -70,8 +70,19 @@
                     <span><strong>{{ driver.first_name }} {{ driver.last_name }}</strong><small>@{{ driver.username }}</small></span>
                   </span>
                 </td>
-                <td data-label="Sponsor">{{ driver.sponsor_name or '—' }}</td>
-                <td data-label="Points" class="num"><strong>{{ '{:,}'.format(driver.points or 0) }}</strong></td>
+                <td data-label="Sponsor">
+                  {% if driver.sponsor_count and driver.sponsor_count > 1 %}
+                    {{ driver.sponsor_count }} sponsors
+                  {% else %}
+                    {{ driver.sponsor_name or '—' }}
+                  {% endif %}
+                </td>
+                <td data-label="Points" class="num">
+                  <strong>{{ '{:,}'.format(driver.total_points or 0) }}</strong>
+                  {% if driver.sponsor_count and driver.sponsor_count > 1 %}
+                    <small>across {{ driver.sponsor_count }}</small>
+                  {% endif %}
+                </td>
                 <td data-label="Status">
                   {% if driver.account_locked %}
                     <span class="status dropped">{{ icon('lock', 12) }} Locked</span>
