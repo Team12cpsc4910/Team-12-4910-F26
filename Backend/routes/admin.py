@@ -642,14 +642,12 @@ def get_point_report(driver_id=None, sponsor_id=None):
                        COALESCE(CONCAT(su.first_name, ' ', su.last_name), 'System') AS changed_by,
                        s.sponsor_name
                 FROM PointChangeLog p
-                JOIN DriverUser d ON p.driver_id = d.driver_id
+                JOIN DriverSponsor ds ON p.driver_sponsor_id = ds.driver_sponsor_id
+                JOIN DriverUser d ON ds.driver_id = d.driver_id
+                JOIN Sponsor s ON ds.sponsor_id = s.sponsor_id
                 LEFT JOIN SponsorUser su ON p.sponsor_user_id = su.sponsor_user_id
-                LEFT JOIN Sponsor s ON su.sponsor_id = s.sponsor_id
-                WHERE (%s IS NULL OR p.driver_id = %s)
-                  AND (%s IS NULL OR EXISTS (
-                      SELECT 1 FROM DriverSponsor ds
-                      WHERE ds.driver_id = p.driver_id AND ds.sponsor_id = %s
-                  ))
+                WHERE (%s IS NULL OR ds.driver_id = %s)
+                  AND (%s IS NULL OR ds.sponsor_id = %s)
                 ORDER BY p.datetime DESC, p.point_log_id DESC
             """, (driver_id, driver_id, sponsor_id, sponsor_id))
             return cur.fetchall()
