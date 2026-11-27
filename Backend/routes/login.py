@@ -210,12 +210,13 @@ def dashboard():
                         SELECT p.datetime,
                                p.points_change,
                                p.reason,
-                               COALESCE(CONCAT(su.first_name, ' ', su.last_name),
-                                        s.sponsor_name, 'System') AS sponsor_name
+                               s.sponsor_name,
+                               COALESCE(CONCAT(su.first_name, ' ', su.last_name), 'System') AS changed_by
                         FROM PointChangeLog p
+                        JOIN DriverSponsor ds ON p.driver_sponsor_id = ds.driver_sponsor_id
+                        JOIN Sponsor s ON ds.sponsor_id = s.sponsor_id
                         LEFT JOIN SponsorUser su ON p.sponsor_user_id = su.sponsor_user_id
-                        LEFT JOIN Sponsor s ON su.sponsor_id = s.sponsor_id
-                        WHERE p.driver_id = %s
+                        WHERE ds.driver_id = %s
                         ORDER BY p.datetime DESC
                     """, (g.driver['driver_id'],))
                     history = cur.fetchall()
