@@ -4894,3 +4894,9 @@ nav.tab-nav a.active {
 button.alert-save {
   margin-top: 14px;
 }
+
+.switch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

@@ -382,6 +382,11 @@ def handle_points_form(driver_id, *, deduct):
             abort(404)
         return render_driver_profile(driver, history, values=values, points_error=str(exc),
                                      error_form=form_name), 400
+    from routes.alerts import add_point_alert
+    company = get_sponsor_company(session['username'])
+    sponsor_name = company['sponsor_name'] if company else 'Your sponsor'
+    add_point_alert(driver_id, f"{sponsor_name} {'removed' if deduct else 'added'} "
+                               f"{int(values['points']):,} points: {values['reason']}")
     result = 'points_deducted' if deduct else 'points_added'
     return redirect(f"/sponsor/drivers/{driver_id}?{result}={int(values['points'])}")
 

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/style.css?v=32">
+  <link rel="stylesheet" href="/style.css?v=33">
 </head>
 <body class="app-body">
 
@@ -45,8 +45,9 @@
           <ul class="alert-list">
             {% for alert in alerts %}
             <li class="{{ 'is-new' if not alert.is_read }}">
-              <span class="app-icon {{ 'is-approved' if alert.type == 'order' else '' }}" aria-hidden="true">
-                {{ icon('package' if alert.type == 'order' else 'bell', 18) }}
+              {% set points_down = alert.type == 'points' and ' removed ' in alert.message %}
+              <span class="app-icon {{ 'is-rejected' if points_down else 'is-approved' }}" aria-hidden="true">
+                {{ icon({'order': 'package', 'points': 'coins'}.get(alert.type, 'bell'), 18) }}
               </span>
               <div class="app-info">
                 <strong>{{ alert.message }}</strong>
@@ -66,16 +67,20 @@
         <h2 id="settings-title">Alert settings</h2>
         <form action="/alerts/settings" method="POST">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <label class="switch-row">
-            <span class="switch">
-              <input type="checkbox" name="order_alerts" {% if settings.order_alerts %}checked{% endif %}>
-              <span class="switch-track switch-track-on" aria-hidden="true"></span>
-            </span>
-            <span>
-              <strong>Order placed</strong>
-              <small>Get an alert each time you place a reward order.</small>
-            </span>
-          </label>
+          <div class="switch-list">
+            {% for setting, (alert_type, label, description) in alert_settings.items() %}
+            <label class="switch-row">
+              <span class="switch">
+                <input type="checkbox" name="{{ setting }}" {% if settings[setting] %}checked{% endif %}>
+                <span class="switch-track switch-track-on" aria-hidden="true"></span>
+              </span>
+              <span>
+                <strong>{{ label }}</strong>
+                <small>{{ description }}</small>
+              </span>
+            </label>
+            {% endfor %}
+          </div>
           <button type="submit" class="button-full alert-save">{{ icon('check', 18) }} Save settings</button>
         </form>
         <p class="field-hint">Turning an alert off only stops new ones. Alerts you've already received stay here.</p>

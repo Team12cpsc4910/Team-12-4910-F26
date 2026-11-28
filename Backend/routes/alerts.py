@@ -10,35 +10,47 @@ alerts_bp = Blueprint('alerts', __name__)
 MAX_ALERT_LENGTH = 255
 RECENT_ALERT_LIMIT = 30
 
+# Each alert a driver can turn on or off: DriverUser column -> (alert type, label, description).
+# The column names are fixed here, never taken from the request.
+ALERT_SETTINGS = {
+    'order_alerts': ('order', 'Order placed', 'Get an alert each time you place a reward order.'),
+    'point_alerts': ('points', 'Point changes', 'Get an alert when your sponsor adds or removes points.'),
+}
 
-def add_order_alert(user_id, message):
-    """Record an "order placed" alert for this driver, unless they turned order alerts off.
 
-    Called after the order is committed and never raises: an alert problem (for example
-    the alerts table missing on a test database) must not undo or fail the order.
-    The message includes the order number, so a resubmitted checkout doesn't alert twice.
+def add_alert(setting, message, *, user_id=None, driver_id=None, unique=False):
+    """Record an alert for one driver, unless they turned that kind of alert off.
+
+    `setting` is a key of ALERT_SETTINGS. Pass the driver's user_id or driver_id.
+    Called after the action is committed and never raises: an alert problem (for example
+    the alerts table missing on a test database) must not undo or fail the action.
+    With unique=True the same message is only recorded once (a resubmitted checkout).
     """
-    if not user_id:
+    alert_type = ALERT_SETTINGS[setting][0]
+    if not user_id and not driver_id:
         return False
     message = message[:MAX_ALERT_LENGTH]
     conn = None
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
-            cur.execute('SELECT driver_id, order_alerts FROM DriverUser WHERE user_id = %s', (user_id,))
+            column = 'user_id' if user_id else 'driver_id'
+            cur.execute(f'SELECT driver_id, {setting} AS enabled FROM DriverUser WHERE {column} = %s',
+                        (user_id or driver_id,))
             driver = cur.fetchone()
-            if not driver or not driver['order_alerts']:
+            if not driver or not driver['enabled']:
                 return False
-            cur.execute("""
-                SELECT notification_id FROM DriverNotification
-                WHERE driver_id = %s AND type = 'order' AND message = %s
-            """, (driver['driver_id'], message))
-            if cur.fetchone():
-                return False
+            if unique:
+                cur.execute("""
+                    SELECT notification_id FROM DriverNotification
+                    WHERE driver_id = %s AND type = %s AND message = %s
+                """, (driver['driver_id'], alert_type, message))
+                if cur.fetchone():
+                    return False
             cur.execute("""
                 INSERT INTO DriverNotification (driver_id, type, message)
-                VALUES (%s, 'order', %s)
-            """, (driver['driver_id'], message))
+                VALUES (%s, %s, %s)
+            """, (driver['driver_id'], alert_type, message))
         conn.commit()
         return True
     except Exception as e:
@@ -47,6 +59,16 @@ def add_order_alert(user_id, message):
     finally:
         if conn and conn.open:
             conn.close()
+
+
+def add_order_alert(user_id, message):
+    """"Order placed" alert; the message includes the order number, so it's only recorded once."""
+    return add_alert('order_alerts', message, user_id=user_id, unique=True)
+
+
+def add_point_alert(driver_id, message):
+    """Alert for points a sponsor added or removed."""
+    return add_alert('point_alerts', message, driver_id=driver_id)
 
 
 def unread_alert_count():
@@ -84,7 +106,7 @@ def driver_alerts():
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute('SELECT driver_id, order_alerts FROM DriverUser WHERE user_id = %s',
+            cur.execute(f'SELECT driver_id, {", ".join(ALERT_SETTINGS)} FROM DriverUser WHERE user_id = %s',
                         (g.user['user_id'],))
             settings = cur.fetchone()
             if settings:
@@ -105,7 +127,7 @@ def driver_alerts():
     # The page still shows which alerts were new on this visit
     g.unread_alerts = 0
     return render_template('driver_alerts.html', settings=settings, alerts=alerts,
-                           saved=request.args.get('saved') == '1')
+                           alert_settings=ALERT_SETTINGS, saved=request.args.get('saved') == '1')
 
 
 @alerts_bp.post('/alerts/settings')
@@ -113,12 +135,14 @@ def driver_alerts():
 def update_alert_settings():
     require_role('Driver')
     check_csrf()
-    order_alerts = request.form.get('order_alerts') == 'on'
+    # An unchecked checkbox isn't sent, so every setting missing from the form is off
+    values = [request.form.get(setting) == 'on' for setting in ALERT_SETTINGS]
+    assignments = ', '.join(f'{setting} = %s' for setting in ALERT_SETTINGS)
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute('UPDATE DriverUser SET order_alerts = %s WHERE user_id = %s',
-                        (order_alerts, g.user['user_id']))
+            cur.execute(f'UPDATE DriverUser SET {assignments} WHERE user_id = %s',
+                        (*values, g.user['user_id']))
         conn.commit()
     finally:
         conn.close()
