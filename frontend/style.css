@@ -4840,3 +4840,57 @@ nav.tab-nav a.active {
     width: 100%;
   }
 }
+
+/* ===== Driver alerts (driver_alerts.html) ===== */
+/* Green when on (the admin "locked" switch is red) */
+.switch input:checked + .switch-track.switch-track-on {
+  background: #00c853;
+}
+
+.alert-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.alert-list li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.alert-list li:last-child {
+  border-bottom: 0;
+}
+
+.alert-list li.is-new strong {
+  color: #ffffff;
+}
+
+.alert-list strong {
+  color: #cbd5e1;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.alert-list .app-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+}
+
+.new-pill {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(0, 230, 118, 0.15);
+  color: #4ade80;
+  font-size: 0.75em;
+  font-weight: 700;
+}
+
+button.alert-save {
+  margin-top: 14px;
+}

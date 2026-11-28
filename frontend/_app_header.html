@@ -60,6 +60,14 @@
       {% endif %}
 
       {% if role == 'Driver' %}
+        {% set unread = unread_alert_count() if unread_alert_count is defined else 0 %}
+        <a href="/alerts"
+           class="icon-button{% if request.path.startswith('/alerts') %} active{% endif %}"
+           aria-label="Alerts, {{ unread }} unread" title="Alerts">
+          {{ icon('bell', 22) }}
+          {% if unread %}<span class="badge" aria-hidden="true">{{ unread if unread < 100 else '99+' }}</span>{% endif %}
+        </a>
+
         {% set items_in_cart = cart_count() %}
         <a href="/driver/cart"
            class="icon-button{% if request.path.startswith('/driver/cart') %} active{% endif %}"
