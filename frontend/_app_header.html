@@ -91,6 +91,10 @@
           <a href="/profile">{{ icon('user', 18) }}My Profile</a>
           {# An admin viewing as a driver can't change that driver's password #}
           {% if not session.get('impersonator') %}
+          <a href="/login-history">
+                {{ icon('list', 18) }}
+                Login History
+          </a>
           <a href="{{ '/admin/password' if role == 'Admin' else '/password' }}">{{ icon('lock', 18) }}Change Password</a>
           {% endif %}
           <a href="/logout" class="user-menu-logout">{{ icon('logout', 18) }}Log Out</a>
