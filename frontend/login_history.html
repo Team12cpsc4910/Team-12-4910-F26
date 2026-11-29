@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Login history</title>
+
+    <link rel="stylesheet" href="/style.css">
+
+</head>
+
+<body class="app-body">
+
+{% include '_app_header.html' %}
+
+<main class="page">
+
+    <h1>Login attempt history</h1>
+
+    <section class="panel">
+
+        <form method="get" action="/login-history">
+
+            <label for="start">From</label>
+
+            <input id="start"
+                   name="start"
+                   type="date"
+                   value="{{ start }}">
+
+            <label for="end">To</label>
+
+            <input id="end"
+                   name="end"
+                   type="date"
+                   value="{{ end }}">
+
+            <label for="sort">Order</label>
+
+            <select id="sort" name="sort">
+
+                <option value="desc"
+                    {% if sort == 'desc' %}selected{% endif %}>
+                    Newest first
+                </option>
+
+                <option value="asc"
+                    {% if sort == 'asc' %}selected{% endif %}>
+                    Oldest first
+                </option>
+
+            </select>
+
+            <button type="submit">
+                Filter
+            </button>
+
+        </form>
+
+        <p>Showing up to 500 matching attempts.</p>
+
+        <table>
+
+            <thead>
+
+                <tr>
+                    <th>Username</th>
+                    <th>Date and time</th>
+                    <th>Status</th>
+                </tr>
+
+            </thead>
+
+            <tbody>
+
+                {% for row in rows %}
+
+                <tr>
+                    <td>{{ row.username }}</td>
+                    <td>{{ row.datetime }}</td>
+                    <td>{{ row.status }}</td>
+                </tr>
+
+                {% else %}
+
+                <tr>
+                    <td colspan="3">
+                        No login attempts found.
+                    </td>
+                </tr>
+
+                {% endfor %}
+
+            </tbody>
+
+        </table>
+
+    </section>
+
+</main>
+
+</body>
+
+</html>
