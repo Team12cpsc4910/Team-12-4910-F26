@@ -38,7 +38,7 @@ def load_user():
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT user_id, username, email, user_type, account_locked
+                SELECT user_id, username, email, user_type, account_locked, login_locked, auth_version
                 FROM UserAccount
                 WHERE user_id = %s
                 """,
@@ -46,12 +46,38 @@ def load_user():
             )
 
             g.user = cur.fetchone()
+            
+            actor = session.get('impersonator')
 
+            if actor:
+                cur.execute("""
+                    SELECT account_locked, login_locked,
+                           auth_version, user_type
+                    FROM UserAccount
+                    WHERE user_id = %s
+                """, (actor['user_id'],))
+
+                admin = cur.fetchone()
+
+                if (
+                    not admin
+                    or admin['account_locked']
+                    or admin['login_locked']
+                    or admin['auth_version'] != actor.get('auth_version')
+                    or admin['user_type'].lower() != 'admin'
+                ):
+                    g.user = None
+        
     finally:
         conn.close()
 
     # A deactivated (locked) account loses access immediately, even mid-session
-    if g.user and g.user['account_locked']:
+    if (
+        not g.user
+        or g.user['account_locked']
+        or g.user['login_locked']
+        or session.get('auth_version') != g.user['auth_version']
+    ):
         session.clear()
         g.user = None
 

@@ -44,7 +44,7 @@ def get_sponsor_users():
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT su.sponsor_user_id, su.first_name, su.last_name,
-                       u.username, u.email, u.account_locked, s.sponsor_name
+                       u.username, u.email, (u.account_locked OR u.login_locked) AS account_locked, s.sponsor_name
                 FROM SponsorUser su
                 JOIN UserAccount u ON su.user_id = u.user_id
                 JOIN Sponsor s ON su.sponsor_id = s.sponsor_id
@@ -65,7 +65,7 @@ def get_sponsor_user(sponsor_user_id):
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT su.sponsor_user_id, su.user_id, su.first_name, su.last_name,
-                       u.username, u.email, u.account_locked, u.failed_logins,
+                       u.username, u.email, u.account_locked, u.login_locked, u.failed_logins,
                        s.sponsor_id, s.sponsor_name
                 FROM SponsorUser su
                 JOIN UserAccount u ON su.user_id = u.user_id
@@ -101,6 +101,34 @@ def update_sponsor_user(sponsor_user_id, values):
     except ValueError as exc:
         raise AdminError(str(exc)) from None
 
+            cur.execute("""
+                SELECT user_id FROM UserAccount
+                WHERE (username = %s OR email = %s) AND user_id != %s
+            """, (values['username'], values['email'], sponsor_user['user_id']))
+            if cur.fetchone():
+                raise AdminError('That username or email is already used by another account.')
+
+            cur.execute("""
+                UPDATE UserAccount
+                SET username = %s, email = %s, account_locked = %s
+                WHERE user_id = %s
+            """, (values['username'], values['email'], values['account_locked'], sponsor_user['user_id']))
+            if not values['account_locked']:
+                cur.execute('UPDATE UserAccount SET failed_logins = 0, ' 'login_locked = FALSE WHERE user_id = %s',
+                            (sponsor_user['user_id'],))
+
+            cur.execute("""
+                UPDATE SponsorUser
+                SET first_name = %s, last_name = %s, sponsor_id = %s
+                WHERE sponsor_user_id = %s
+            """, (values['first_name'], values['last_name'], values['sponsor_id'], sponsor_user_id))
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 def get_admin_users():
     admin_users = []
@@ -110,7 +138,7 @@ def get_admin_users():
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT a.admin_user_id, a.first_name, a.last_name,
-                       u.username, u.email, u.account_locked
+                       u.username, u.email, (u.account_locked OR u.login_locked) AS account_locked
                 FROM AdminUser a
                 JOIN UserAccount u ON a.user_id = u.user_id
                 ORDER BY a.last_name, a.first_name, u.username
@@ -130,7 +158,7 @@ def get_admin_user(admin_user_id):
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT a.admin_user_id, a.first_name, a.last_name,
-                       u.username, u.email, u.account_locked, u.failed_logins
+                       u.username, u.email, u.account_locked, u.login_locked, u.failed_logins
                 FROM AdminUser a
                 JOIN UserAccount u ON a.user_id = u.user_id
                 WHERE a.admin_user_id = %s
@@ -149,17 +177,28 @@ def update_admin_user(admin_user_id, values):
         raise AdminError('Enter a valid email address.')
 
     try:
-        result = call_proc(
-            'UpdateAdminAccount',
-            admin_user_id,
-            values['first_name'], values['last_name'],
-            values['username'], values['email'],
-            bool(values['account_locked']),
-            out_count=1,
-        )
-        return bool(result['out'][0])
-    except ValueError as exc:
-        raise AdminError(str(exc)) from None
+        with conn.cursor() as cur:
+            cur.execute('SELECT user_id FROM AdminUser WHERE admin_user_id = %s FOR UPDATE',
+                        (admin_user_id,))
+            admin_user = cur.fetchone()
+            if not admin_user:
+                return False
+
+            cur.execute("""
+                SELECT user_id FROM UserAccount
+                WHERE (username = %s OR email = %s) AND user_id != %s
+            """, (values['username'], values['email'], admin_user['user_id']))
+            if cur.fetchone():
+                raise AdminError('That username or email is already used by another account.')
+
+            cur.execute("""
+                UPDATE UserAccount
+                SET username = %s, email = %s, account_locked = %s
+                WHERE user_id = %s
+            """, (values['username'], values['email'], values['account_locked'], admin_user['user_id']))
+            if not values['account_locked']:
+               cur.execute('UPDATE UserAccount SET failed_logins = 0, ' 'login_locked = FALSE WHERE user_id = %s',
+                            (admin_user['user_id'],))
 
 
 def validate_new_password(new_password, confirm_password):
@@ -185,6 +224,22 @@ def change_own_password(user_id, current_password, new_password, confirm_passwor
                 raise AdminError('Your current password is incorrect.')
             if check_password_hash(account['password_hash'], new_password):
                 raise AdminError('Your new password must be different from your current password.')
+
+            cur.execute('UPDATE UserAccount SET password_hash = %s WHERE user_id = %s',
+                        (generate_password_hash(new_password), user_id))
+
+            cur.execute("""
+                INSERT INTO PasswordChangeLog (
+                    user_id,
+                    changed_by_user_id,
+                    change_type
+                )
+                VALUES (%s, %s, 'Self Change')
+            """, (user_id, user_id))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -209,14 +264,34 @@ def reset_user_password(admin_user_id, user_id, new_password, confirm_password):
     validate_new_password(new_password, confirm_password)
 
     try:
-        result = call_proc(
-            'ResetUserPassword',
-            user_id, admin_user_id, generate_password_hash(new_password),
-            out_count=1,
-        )
-        return bool(result['out'][0])
-    except ValueError as exc:
-        raise AdminError(str(exc)) from None
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT user_id FROM UserAccount
+                WHERE user_id = %s AND LOWER(user_type) IN ('driver', 'sponsor')
+                FOR UPDATE
+            """, (user_id,))
+            if not cur.fetchone():
+                return False
+
+            cur.execute('UPDATE UserAccount SET password_hash = %s, failed_logins = 0 WHERE user_id = %s',
+                        (generate_password_hash(new_password), user_id))
+
+            cur.execute("""
+                INSERT INTO PasswordChangeLog (
+                    user_id,
+                    changed_by_user_id,
+                    change_type
+                )
+                VALUES (%s, %s, 'Admin Reset')
+            """, (user_id, admin_user_id))
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
 
 
 def get_drivers():
@@ -226,13 +301,8 @@ def get_drivers():
         conn = get_db_connection()
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT
-                    d.driver_id, d.user_id, d.first_name, d.last_name,
-                    u.username, u.account_locked, d.application_status,
-                    COUNT(DISTINCT ds.driver_sponsor_id) AS sponsor_count,
-                    COALESCE(SUM(ds.points), 0)          AS total_points,
-                    MIN(s.sponsor_name)                  AS sponsor_name,
-                    GROUP_CONCAT(s.sponsor_name SEPARATOR ', ') AS all_sponsor_names
+                SELECT d.driver_id, d.user_id, d.first_name, d.last_name, d.points, d.application_status,
+                       u.username, (u.account_locked OR u.login_locked) AS account_locked, s.sponsor_name
                 FROM DriverUser d
                 JOIN UserAccount u ON d.user_id = u.user_id
                 LEFT JOIN DriverSponsor ds ON ds.driver_id = d.driver_id AND ds.status = 'Active'
@@ -263,7 +333,7 @@ def get_admin_overview():
                     (SELECT COUNT(*) FROM Sponsor) AS sponsors,
                     (SELECT COUNT(*) FROM DriverApp WHERE LOWER(state) = 'pending') AS pending_applications,
                     (SELECT COUNT(*) FROM RewardRedemption WHERE status = 'Requested') AS open_orders,
-                    (SELECT COUNT(*) FROM UserAccount WHERE account_locked = TRUE) AS locked_accounts
+                    (SELECT COUNT(*) FROM UserAccount WHERE account_locked = TRUE OR login_locked = TRUE) AS locked_accounts
             """)
             return cur.fetchone()
     except Exception as e:
@@ -412,7 +482,7 @@ def assume_driver(driver_id):
     try:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT u.user_id, u.username, u.user_type, u.account_locked
+                SELECT u.user_id, u.username, u.user_type, u.account_locked, u.login_locked, u.auth_version
                 FROM DriverUser d
                 JOIN UserAccount u ON d.user_id = u.user_id
                 WHERE d.driver_id = %s
@@ -423,18 +493,17 @@ def assume_driver(driver_id):
 
     if not driver:
         abort(404)
-    if driver['account_locked']:
+    if driver['account_locked'] or driver['login_locked']:
         return redirect('/admin/drivers?locked=1')
 
     session['impersonator'] = {'user_id': g.user['user_id'],
                                'username': g.user['username'],
-                               'user_type': g.user['user_type']}
+                               'user_type': g.user['user_type'],
+                               'auth_version': g.user['auth_version']}
     session['user_id'] = driver['user_id']
     session['username'] = driver['username']
     session['user_type'] = driver['user_type']
-    # Start impersonation with a clean sponsorship/cart context
-    session.pop('active_sponsor_id', None)
-    session.pop('cart', None)
+    session['auth_version'] = driver['auth_version']
     return redirect('/dashboard')
 
 
@@ -448,8 +517,7 @@ def stop_assuming():
     session['user_id'] = admin['user_id']
     session['username'] = admin['username']
     session['user_type'] = admin['user_type']
-    session.pop('active_sponsor_id', None)
-    session.pop('cart', None)
+    session['auth_version'] = admin.get('auth_version')
     return redirect('/admin/drivers')
 
 

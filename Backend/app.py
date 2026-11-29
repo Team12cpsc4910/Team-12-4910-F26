@@ -10,11 +10,12 @@ from routes.drivers import drivers_bp
 from routes.company import company_bp
 from routes.rewards import rewards_bp, redemption_key, cart_count
 from routes.admin import admin_bp
+from routes.recovery import recovery_bp
 from routes.alerts import alerts_bp, unread_alert_count
 
 app = Flask(__name__, template_folder='../frontend', static_folder='../frontend')
 
-app.secret_key = 'cookiecheesecake'
+app.secret_key = os.getenv('FLASK_SECRET_KEY') or os.urandom(32)
 
 app.config.update(
     SESSION_COOKIE_SECURE=os.getenv('COOKIE_SECURE', 'true').lower() == 'true',
@@ -34,6 +35,7 @@ app.before_request(load_user)
 app.before_request(load_driver_sponsorship)
 app.register_blueprint(about_bp)
 app.register_blueprint(auth_bp)
+app.register_blueprint(recovery_bp)
 app.register_blueprint(accounts_bp)
 app.register_blueprint(applications_bp)
 app.register_blueprint(drivers_bp)

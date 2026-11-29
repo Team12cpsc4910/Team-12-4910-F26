@@ -48,7 +48,7 @@ def get_company_users(username):
             if not me:
                 return None, []
             cur.execute("""
-                SELECT su.sponsor_user_id, su.first_name, su.last_name, u.username, u.account_locked
+                SELECT su.sponsor_user_id, su.first_name, su.last_name, u.username, (u.account_locked OR u.login_locked) AS account_locked
                 FROM SponsorUser su
                 JOIN UserAccount u ON su.user_id = u.user_id
                 WHERE su.sponsor_id = %s
