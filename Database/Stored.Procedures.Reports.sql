@@ -61,9 +61,7 @@ BEGIN
         COALESCE(SUM(pcl.points_change), 0) AS total_historical_activity
     FROM DriverSponsor ds
     INNER JOIN DriverUser du ON ds.driver_id = du.driver_id
-    LEFT JOIN PointChangeLog pcl
-        ON ds.driver_id  = pcl.driver_id
-       AND ds.sponsor_id = pcl.sponsor_id
+    LEFT JOIN PointChangeLog pcl ON ds.driver_sponsor_id = pcl.driver_sponsor_id
     WHERE ds.sponsor_id = val_sponsor_id
       AND (param_driver_id IS NULL OR ds.driver_id = param_driver_id)
     GROUP BY ds.driver_id, du.first_name, du.last_name, ds.points

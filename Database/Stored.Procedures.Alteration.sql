@@ -277,4 +277,42 @@ sp_exit: BEGIN
     SET param_success = TRUE;
 END //
 
+-- ============================================================
+-- Recurring point awards
+-- ============================================================
+
+DROP PROCEDURE IF EXISTS AwardPointsToGoodStandingDrivers //
+CREATE PROCEDURE AwardPointsToGoodStandingDrivers()
+BEGIN
+    START TRANSACTION;
+
+    INSERT INTO PointChangeLog (driver_sponsor_id, sponsor_user_id, points_change, reason)
+    SELECT ds.driver_sponsor_id,
+           NULL,
+           pac.points_per_award,
+           pac.award_reason
+    FROM PointAwardConfig pac
+    JOIN DriverSponsor ds ON ds.sponsor_id  = pac.sponsor_id
+    JOIN DriverUser    du ON du.driver_id   = ds.driver_id
+    JOIN UserAccount   ua ON ua.user_id     = du.user_id
+    WHERE pac.enabled               = TRUE
+      AND ds.status                 = 'Active'
+      AND ua.account_locked         = FALSE;
+
+    UPDATE DriverSponsor ds
+    JOIN PointAwardConfig pac ON pac.sponsor_id = ds.sponsor_id
+    JOIN DriverUser       du  ON du.driver_id   = ds.driver_id
+    JOIN UserAccount      ua  ON ua.user_id     = du.user_id
+    SET ds.points = ds.points + pac.points_per_award
+    WHERE pac.enabled               = TRUE
+      AND ds.status                 = 'Active'
+      AND ua.account_locked         = FALSE;
+
+    UPDATE PointAwardConfig
+    SET last_run_at = CURRENT_TIMESTAMP
+    WHERE enabled = TRUE;
+
+    COMMIT;
+END //
+
 DELIMITER ;
