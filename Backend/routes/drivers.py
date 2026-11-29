@@ -59,7 +59,7 @@ def get_sponsor_driver(username, driver_id):
                 return None, []
             cur.execute("""
                 SELECT d.driver_id, d.first_name, d.last_name, d.points, d.application_status,
-                       u.username, u.email, u.account_locked, s.sponsor_name
+                       u.username, u.email, (u.account_locked OR u.login_locked) AS account_locked, s.sponsor_name
                 FROM DriverUser d
                 JOIN UserAccount u ON d.user_id = u.user_id
                 JOIN Sponsor s ON d.sponsor_id = s.sponsor_id
