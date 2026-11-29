@@ -235,17 +235,14 @@ def change_own_password(user_id, current_password, new_password, confirm_passwor
             cur.execute('UPDATE UserAccount SET password_hash = %s WHERE user_id = %s',
                         (generate_password_hash(new_password), user_id))
 
-            try:
-                cur.execute("""
-                    INSERT INTO PasswordChangeLog (
-                        user_id,
-                        changed_by_user_id,
-                        change_type
-                    )
-                    VALUES (%s, %s, 'Self Change')
-                """, (user_id, user_id))
-            except pymysql.MySQLError as e:
-                print(f"Password change log error: {e}")
+            cur.execute("""
+                INSERT INTO PasswordChangeLog (
+                    user_id,
+                    changed_by_user_id,
+                    change_type
+                )
+                VALUES (%s, %s, 'Self Change')
+            """, (user_id, user_id))
         conn.commit()
     except Exception:
         conn.rollback()
@@ -284,17 +281,14 @@ def reset_user_password(admin_user_id, user_id, new_password, confirm_password):
             cur.execute('UPDATE UserAccount SET password_hash = %s, failed_logins = 0 WHERE user_id = %s',
                         (generate_password_hash(new_password), user_id))
 
-            try:
-                cur.execute("""
-                    INSERT INTO PasswordChangeLog (
-                        user_id,
-                        changed_by_user_id,
-                        change_type
-                    )
-                    VALUES (%s, %s, 'Admin Reset')
-                """, (user_id, admin_user_id))
-            except pymysql.MySQLError as e:
-                print(f"Password change log error: {e}")
+            cur.execute("""
+                INSERT INTO PasswordChangeLog (
+                    user_id,
+                    changed_by_user_id,
+                    change_type
+                )
+                VALUES (%s, %s, 'Admin Reset')
+            """, (user_id, admin_user_id))
         conn.commit()
         return True
     except Exception:
