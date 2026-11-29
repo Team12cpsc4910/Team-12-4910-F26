@@ -117,7 +117,7 @@
                    value="{{ values.get('email', '') }}" autocomplete="email" required>
           </div>
 
-          <div class="form-group">
+          <div class="form-group" id="sponsor-existing-group">
             <label for="sponsor_id">Sponsor company</label>
             <select id="sponsor_id" name="sponsor_id" {% if not admin_mode %}required{% endif %}>
               <option value="">Select a sponsor</option>
@@ -128,7 +128,29 @@
                 </option>
               {% endfor %}
             </select>
+            {# UPDATED: hint explains the either/or #}
+            <span class="field-hint">
+              {% if admin_mode %}
+                Pick an existing sponsor below, OR leave blank and create a new one in the next field.
+              {% else %}
+                Choose the sponsor company you're applying to.
+              {% endif %}
+            </span>
           </div>
+
+          {% if admin_mode %}
+          <div class="form-group" id="sponsor-new-group">
+            <label for="company_name">Or create a new sponsor company</label>
+            <input type="text" id="company_name" name="company_name"
+                   value="{{ values.get('company_name', '') }}"
+                   maxlength="100"
+                   placeholder="New company name (leave blank to use the dropdown above)">
+            {# UPDATED: clarifies mutual exclusivity #}
+            <span class="field-hint">
+              Enter a name here to create a new sponsor company. Type a name OR pick from the dropdown above — not both.
+            </span>
+          </div>
+          {% endif %}
 
           <div class="form-group">
             <label for="password">Password</label>
@@ -167,6 +189,56 @@
             }
           });
         </script>
+
+        {% if admin_mode %}
+        <script>
+          (function () {
+            const roleSelect     = document.getElementById('role');
+            const sponsorGroup   = document.getElementById('sponsor-existing-group');
+            const newGroup       = document.getElementById('sponsor-new-group');
+            const sponsorSelect  = document.getElementById('sponsor_id');
+            const companyInput   = document.getElementById('company_name');
+
+            if (!roleSelect || !sponsorGroup) return;
+
+            function updateSponsorFields() {
+              const role = roleSelect.value;
+
+              if (role === 'Admin') {
+                sponsorGroup.hidden = true;
+                if (newGroup) newGroup.hidden = true;
+                if (sponsorSelect) sponsorSelect.required = false;
+                if (companyInput) companyInput.value = '';
+              } else if (role === 'Driver') {
+                sponsorGroup.hidden = false;
+                if (newGroup) newGroup.hidden = true;
+                if (sponsorSelect) sponsorSelect.required = true;
+                if (companyInput) companyInput.value = '';
+              } else if (role === 'Sponsor') {
+                sponsorGroup.hidden = false;
+                if (newGroup) newGroup.hidden = false;
+              }
+            }
+
+            roleSelect.addEventListener('change', updateSponsorFields);
+            updateSponsorFields();
+
+            if (sponsorSelect && companyInput
+                && sponsorSelect.value && companyInput.value.trim()) {
+              sponsorSelect.value = '';
+            }
+
+            if (sponsorSelect && companyInput) {
+              sponsorSelect.addEventListener('change', function () {
+                if (sponsorSelect.value) companyInput.value = '';
+              });
+              companyInput.addEventListener('input', function () {
+                if (companyInput.value.trim()) sponsorSelect.value = '';
+              });
+            }
+          })();
+        </script>
+        {% endif %}
 
         {% if not admin_mode %}
         <p class="auth-switch">

@@ -1,5 +1,6 @@
 CREATE TABLE IF NOT EXISTS RewardRedemption (
     redemption_id BIGINT NOT NULL AUTO_INCREMENT,
+    driver_sponsor_id INT NOT NULL,
     driver_id INT NOT NULL,
     sponsor_id INT NOT NULL,
     product_id INT NOT NULL,

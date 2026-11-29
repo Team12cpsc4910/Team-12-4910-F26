@@ -5,9 +5,11 @@ from flask import Blueprint, request, render_template, session, redirect, g, Res
 from markupsafe import escape
 from werkzeug.security import check_password_hash
 from database import get_db_connection
+from db_procs import call_proc
 from security import login_required, check_csrf
 from routes.rewards import get_sponsor_catalog, require_role, CatalogValidationError
 from routes.admin import change_own_password, AdminError, csv_safe, get_admin_overview
+from pymysql.cursors import DictCursor
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -26,6 +28,15 @@ def login_page_with_error(message, username=''):
                             f'name="username" value="{escape(username[:50])}"', 1)
     return page
 
+def record_login(user_id, status='Success'):
+    if user_id is None:
+        # LoginAttemptLog.user_id is NOT NULL + FK to UserAccount, so unknown
+        # usernames have no row to reference and cannot be logged.
+        return
+    try:
+        call_proc('CreateLoginLog', user_id, status)
+    except Exception as e:
+        print(f"Login log error: {e}")
 
 @auth_bp.route('/login', methods=['POST'])
 def login():
@@ -65,9 +76,12 @@ def login():
     finally:
         conn.close()
 
-    if user and check_password_hash(user['password_hash'], password):
+    password_ok = bool(user) and check_password_hash(user['password_hash'], password)
+
+    if password_ok:
         # Checked after the password so a wrong guess can't reveal which accounts are deactivated
         if user['account_locked']:
+            record_login(user['user_id'], 'Locked')
             return login_page_with_error('This account has been deactivated or locked. '
                                          'Please contact your sponsor or an administrator.', username)
 
@@ -75,58 +89,73 @@ def login():
         session['username'] = user['username']
         session['user_type'] = user['user_type']
 
+        # Pick a default active sponsor so the first dashboard render isn't blank
+        if user['user_type'] == 'Driver':
+            conn2 = get_db_connection()
+            try:
+                with conn2.cursor() as cur:
+                    cur.execute("""
+                        SELECT ds.sponsor_id
+                        FROM DriverSponsor ds
+                        JOIN DriverUser d ON d.driver_id = ds.driver_id
+                        WHERE d.user_id = %s AND ds.status = 'Active'
+                        ORDER BY ds.joined_at LIMIT 1
+                    """, (user['user_id'],))
+                    row = cur.fetchone()
+                session['active_sponsor_id'] = row['sponsor_id'] if row else None
+            finally:
+                conn2.close()
+
+        record_login(user['user_id'], 'Success')
         return redirect('/dashboard')
 
+    # Known account, wrong password — record the failed attempt.
+    if user:
+        record_login(user['user_id'], 'Failure')
     return login_page_with_error('Invalid username or password. Please try again.', username)
-
 
 def get_sponsor_point_report(username):
     report = []
     conn = None
-
     try:
         conn = get_db_connection()
-
-        with conn.cursor() as cur:
+        with conn.cursor(DictCursor) as cur:
             cur.execute("""
                 SELECT su.sponsor_id
                 FROM SponsorUser su
                 JOIN UserAccount u ON su.user_id = u.user_id
                 WHERE u.username = %s
             """, (username,))
-
             sponsor = cur.fetchone()
 
             if sponsor:
                 cur.execute("""
                     SELECT d.first_name,
                            d.last_name,
-                           p.datetime,
+                           p.`datetime`,
                            p.points_change,
                            p.reason,
                            COALESCE(
-                               CONCAT(su.first_name, ' ', su.last_name),
+                               NULLIF(TRIM(CONCAT_WS(' ', su.first_name, su.last_name)), ''),
                                'Unknown'
                            ) AS changed_by
                     FROM PointChangeLog p
-                    JOIN DriverUser d
-                        ON p.driver_id = d.driver_id
+                    JOIN DriverSponsor ds ON ds.driver_sponsor_id = p.driver_sponsor_id
+                    JOIN DriverUser    d  ON d.driver_id          = ds.driver_id
                     LEFT JOIN SponsorUser su
-                        ON p.sponsor_user_id = su.sponsor_user_id
-                    WHERE d.sponsor_id = %s
-                    ORDER BY p.datetime DESC
+                           ON p.sponsor_user_id = su.sponsor_user_id
+                          AND su.sponsor_id     = ds.sponsor_id
+                    WHERE ds.sponsor_id = %s
+                    ORDER BY p.`datetime` DESC, p.point_log_id DESC
                 """, (sponsor['sponsor_id'],))
-
                 report = cur.fetchall()
-
     except Exception as e:
         print(f"Database error: {e}")
-
     finally:
         if conn and conn.open:
             conn.close()
-
     return report
+
 
 @auth_bp.route('/sponsor/point-report/download')
 @login_required
@@ -141,7 +170,6 @@ def sponsor_point_report_csv():
     writer.writerows([[csv_safe(value) for value in row] for row in rows])
     return Response(output.getvalue(), mimetype='text/csv',
                     headers={'Content-Disposition': 'attachment; filename=driver-point-report.csv'})
-
 
 
 @auth_bp.route('/dashboard')
@@ -179,105 +207,68 @@ def dashboard():
             catalog_filters=catalog_filters,
             catalog_error=catalog_error,
         )
-        
+
     elif user_type == "Driver":
-        points = 0
+        driver_name = g.driver['first_name'] if g.driver else None
+        status = g.driver['application_status'] if g.driver else None
+        active = g.active_sponsor
+
+        points = active['points'] if active else 0
+        sponsor_name = active['sponsor_name'] if active else None
+        approved = active is not None
+        dropped = status == 'Dropped'
+        dropped_by = sponsor_name if dropped else None
+        rejected = status == 'Rejected'
+
         history = []
         catalog = []
         redemptions = []
-        approved = False
-        dropped = False
-        dropped_by = None
-        rejected = False
-        driver_name = None
-        sponsor_name = None
-        status = None
-        conn = None
 
-        try:
+        if g.driver:
             conn = get_db_connection()
-
-            with conn.cursor() as cur:
-                cur.execute("""
-                    SELECT d.driver_id,
-                           d.first_name,
-                           d.points,
-                           d.sponsor_id,
-                           d.application_status,
-                           s.sponsor_name
-                    FROM DriverUser d
-                    LEFT JOIN Sponsor s
-                        ON d.sponsor_id = s.sponsor_id
-                    WHERE d.user_id = %s
-                """, (session.get('user_id', 0),))
-
-                driver = cur.fetchone()
-
-                if driver:
-                    points = driver['points']
-                    driver_name = driver['first_name']
-                    sponsor_name = driver['sponsor_name']
-                    status = driver['application_status']
-
+            try:
+                with conn.cursor() as cur:
                     cur.execute("""
                         SELECT p.datetime,
                                p.points_change,
                                p.reason,
-                               COALESCE(
-                                   CONCAT(su.first_name, ' ', su.last_name),
-                                   s.sponsor_name
-                               ) AS sponsor_name
+                               s.sponsor_name,
+                               COALESCE(CONCAT(su.first_name, ' ', su.last_name), 'System') AS changed_by
                         FROM PointChangeLog p
-                        JOIN DriverUser d
-                            ON p.driver_id = d.driver_id
-                        JOIN Sponsor s
-                            ON d.sponsor_id = s.sponsor_id
-                        LEFT JOIN SponsorUser su
-                            ON p.sponsor_user_id = su.sponsor_user_id
-                        WHERE p.driver_id = %s
+                        JOIN DriverSponsor ds ON p.driver_sponsor_id = ds.driver_sponsor_id
+                        JOIN Sponsor s ON ds.sponsor_id = s.sponsor_id
+                        LEFT JOIN SponsorUser su ON p.sponsor_user_id = su.sponsor_user_id
+                        WHERE ds.driver_id = %s
                         ORDER BY p.datetime DESC
-                    """, (driver['driver_id'],))
-
+                    """, (g.driver['driver_id'],))
                     history = cur.fetchall()
 
                     cur.execute("""
-                        SELECT redemption_id, product_name, points_spent,
-                               status, redeemed_at, fulfilled_at
-                        FROM RewardRedemption WHERE driver_id = %s
-                        ORDER BY redeemed_at DESC, redemption_id DESC
-                    """, (driver['driver_id'],))
+                        SELECT r.redemption_id, r.product_name, r.points_spent,
+                               r.status, r.redeemed_at, r.fulfilled_at,
+                               s.sponsor_name
+                        FROM RewardRedemption r
+                        LEFT JOIN Sponsor s ON s.sponsor_id = r.sponsor_id
+                        WHERE r.driver_id = %s
+                        ORDER BY r.redeemed_at DESC, r.redemption_id DESC
+                    """, (g.driver['driver_id'],))
                     redemptions = cur.fetchall()
 
-                    approved = driver['application_status'] == 'Approved'
-                    dropped = driver['application_status'] == 'Dropped'
-                    # A dropped driver keeps the sponsor_id of the sponsor that dropped them
-                    dropped_by = driver['sponsor_name'] if dropped else None
-                    rejected = driver['application_status'] == 'Rejected'
-
-                    if approved:
+                    if active:
                         cur.execute("""
-                            SELECT product_id,
-                                   product_name,
-                                   description,
-                                   point_cost,
-                                   Availability AS available
+                            SELECT product_id, product_name, description, point_cost,
+                                   availability AS available
                             FROM ProductCatalog
                             WHERE sponsor_id = %s AND catalog_enabled = TRUE
                               AND content_rating IN ('G', 'PG')
                             ORDER BY product_name
-                        """, (driver['sponsor_id'],))
-
+                        """, (active['sponsor_id'],))
                         catalog = cur.fetchall()
-
-        except Exception as e:
-            print(f"Database error: {e}")
-
-        finally:
-            if conn and conn.open:
+            except Exception as e:
+                print(f"Database error: {e}")
+            finally:
                 conn.close()
 
-        # Dashboard highlights: the priciest rewards the driver can redeem right now, or
-        # (when none are affordable) the cheapest one to work toward.
         redeemable = [item for item in catalog if item['available'] and 0 < item['point_cost']]
         affordable = sorted((item for item in redeemable if item['point_cost'] <= points),
                             key=lambda item: item['point_cost'], reverse=True)[:4]

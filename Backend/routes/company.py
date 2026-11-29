@@ -1,6 +1,7 @@
 from flask import Blueprint, render_template, request, session, redirect, abort
 
 from database import get_db_connection
+from db_procs import call_proc
 from accounts import create_account, AccountValidationError
 from routes.applications import is_sponsor_session
 from routes.drivers import get_sponsor_company
@@ -24,23 +25,10 @@ def update_company_name(sponsor_id, name):
     if len(name) > MAX_COMPANY_NAME_LENGTH:
         raise CompanyError(f'Company name must be {MAX_COMPANY_NAME_LENGTH} characters or fewer.')
 
-    conn = get_db_connection()
     try:
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT sponsor_id FROM Sponsor
-                WHERE LOWER(sponsor_name) = LOWER(%s) AND sponsor_id <> %s
-            """, (name, sponsor_id))
-            if cur.fetchone():
-                raise CompanyError('Another sponsor company already uses that name.')
-
-            cur.execute('UPDATE Sponsor SET sponsor_name = %s WHERE sponsor_id = %s', (name, sponsor_id))
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+        call_proc('RenameSponsor', sponsor_id, name)
+    except ValueError as exc:
+        raise CompanyError(str(exc)) from None
 
 
 # Sponsor Users: everyone with a sponsor login at the same company, plus which one is the
@@ -83,40 +71,22 @@ def deactivate_sponsor_user(username, sponsor_user_id):
     try:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT su.sponsor_user_id, su.sponsor_id
-                FROM SponsorUser su
+                SELECT su.sponsor_user_id FROM SponsorUser su
                 JOIN UserAccount u ON su.user_id = u.user_id
                 WHERE u.username = %s
             """, (username,))
-            me = cur.fetchone()
-            if not me:
+            row = cur.fetchone()
+            if not row:
                 return False
-
-            cur.execute("""
-                SELECT su.user_id, u.account_locked
-                FROM SponsorUser su
-                JOIN UserAccount u ON su.user_id = u.user_id
-                WHERE su.sponsor_user_id = %s AND su.sponsor_id = %s
-                FOR UPDATE
-            """, (sponsor_user_id, me['sponsor_id']))
-            target = cur.fetchone()
-            if not target:
-                return False
-            # Blocking self-deactivation also guarantees the company always keeps an active login
-            if sponsor_user_id == me['sponsor_user_id']:
-                raise CompanyError("You can't deactivate your own login.")
-            if target['account_locked']:
-                raise CompanyError('That login is already deactivated.')
-
-            cur.execute('UPDATE UserAccount SET account_locked = TRUE WHERE user_id = %s', (target['user_id'],))
-        conn.commit()
-        return True
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         conn.close()
 
+    try:
+        result = call_proc('DeactivateSponsorUser',
+                           row['sponsor_user_id'], sponsor_user_id, out_count=1)
+        return bool(result['out'][0])
+    except ValueError as exc:
+        raise CompanyError(str(exc)) from None
 
 def render_company_page(company, status=200, **extra):
     my_id, users = get_company_users(session['username'])

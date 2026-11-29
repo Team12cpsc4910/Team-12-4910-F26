@@ -1,8 +1,7 @@
 import os
-
-from flask import Flask, render_template, request, send_from_directory
+from flask import Flask, render_template, request, send_from_directory, g
 from database import get_db_connection
-from security import load_user, csrf_token
+from security import load_user, csrf_token, load_driver_sponsorship
 from routes.about import about_bp
 from routes.login import auth_bp
 from routes.accounts import accounts_bp
@@ -32,6 +31,7 @@ app.jinja_env.globals['redemption_key'] = redemption_key
 app.jinja_env.globals['cart_count'] = cart_count
 app.jinja_env.globals['unread_alert_count'] = unread_alert_count
 app.before_request(load_user)
+app.before_request(load_driver_sponsorship)
 app.register_blueprint(about_bp)
 app.register_blueprint(auth_bp)
 app.register_blueprint(accounts_bp)
@@ -42,19 +42,31 @@ app.register_blueprint(rewards_bp)
 app.register_blueprint(admin_bp)
 app.register_blueprint(alerts_bp)
 
+
+@app.context_processor
+def inject_sponsorship():
+    return {
+        'active_sponsors': getattr(g, 'driver_sponsorships', []),
+        'active_sponsor': getattr(g, 'active_sponsor', None),
+    }
+
+
 @app.route('/')
 def home():
     return render_template('index.html')
 
+
 @app.get('/style.css')
 def stylesheet():
     return send_from_directory(app.static_folder, 'style.css')
-    
+
+
 @app.get("/api/health")
 def health():
     return {
         "status": "ok"
     }
+
 
 @app.after_request
 def response_headers(response):
@@ -65,9 +77,11 @@ def response_headers(response):
         response.headers['X-Content-Type-Options'] = 'nosniff'
     return response
 
+
 @app.errorhandler(500)
 def unavailable(error):
     return 'The service is temporarily unavailable. Please try again later.', 503
+
 
 if __name__ == "__main__":
     app.run(debug=True)

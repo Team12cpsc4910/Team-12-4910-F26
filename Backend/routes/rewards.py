@@ -37,53 +37,36 @@ def require_role(role):
 def charge_driver(cur, driver, product, request_key):
     """Record one reward order and deduct its points, inside the caller's transaction.
 
-    The caller must already hold the driver and product row locks and have checked
-    the product is available, priced, and affordable. Returns the redemption ID.
+    The caller must already hold the sponsorship and product row locks and have
+    checked the product is available, priced, and affordable. Returns the
+    redemption ID. The sponsorship row identified by driver['driver_sponsor_id']
+    is the one whose points are deducted.
     """
     cost = product['point_cost']
-
-    # Find a log row produced by the optional existing log_points_change
-    # trigger. That trigger logs a generic reason; update it if present.
-    cur.execute("""
-        SELECT COALESCE(MAX(point_log_id), 0) AS last_id
-        FROM PointChangeLog WHERE driver_id = %s
-    """, (driver['driver_id'],))
-    previous_log_id = cur.fetchone()['last_id']
 
     # Save name/cost snapshots so a later product-price change does not
     # rewrite the history of what the driver spent.
     cur.execute("""
         INSERT INTO RewardRedemption
-            (driver_id, sponsor_id, product_id, product_name, points_spent, request_key)
-        VALUES (%s, %s, %s, %s, %s, %s)
-    """, (driver['driver_id'], driver['sponsor_id'], product['product_id'],
-          product['product_name'], cost, request_key))
+            (driver_sponsor_id, driver_id, sponsor_id, product_id, product_name,
+             points_spent, request_key)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+    """, (driver['driver_sponsor_id'], driver['driver_id'], driver['sponsor_id'],
+          product['product_id'], product['product_name'], cost, request_key))
     redemption_id = cur.lastrowid
 
     cur.execute("""
-        UPDATE DriverUser SET points = points - %s
-        WHERE driver_id = %s AND application_status = 'Approved' AND points >= %s
-    """, (cost, driver['driver_id'], cost))
+        UPDATE DriverSponsor SET points = points - %s
+        WHERE driver_sponsor_id = %s AND points >= %s
+    """, (cost, driver['driver_sponsor_id'], cost))
     if cur.rowcount != 1:
         raise RedemptionError('Your balance changed. Please try again.')
 
     reason = f'Reward #{redemption_id}: {product["product_name"]}'
     cur.execute("""
-        SELECT point_log_id FROM PointChangeLog
-        WHERE driver_id = %s AND point_log_id > %s
-        ORDER BY point_log_id DESC LIMIT 1
-    """, (driver['driver_id'], previous_log_id))
-    triggered_log = cur.fetchone()
-    if triggered_log:
-        cur.execute("""
-            UPDATE PointChangeLog SET reason = %s
-            WHERE point_log_id = %s
-        """, (reason, triggered_log['point_log_id']))
-    else:
-        cur.execute("""
-            INSERT INTO PointChangeLog (driver_id, points_change, reason)
-            VALUES (%s, %s, %s)
-        """, (driver['driver_id'], -cost, reason))
+        INSERT INTO PointChangeLog (driver_sponsor_id, points_change, reason)
+        VALUES (%s, %s, %s)
+    """, (driver['driver_sponsor_id'], -cost, reason))
 
     return redemption_id
 
@@ -98,18 +81,26 @@ def redeem_reward(user_id, product_id, request_key, reviewed_cost=None):
     if not re.fullmatch(r'[0-9a-f]{32}', request_key or ''):
         raise RedemptionError('Please reload the page and try again.')
 
+    sponsor_id = session.get('active_sponsor_id')
+    if not sponsor_id:
+        raise RedemptionError('You have no active sponsor. Please apply to a sponsor first.')
+
     conn = get_db_connection()
     try:
         # Start a database transaction
         conn.begin()
-    
+
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT driver_id, sponsor_id, points, application_status
-                FROM DriverUser WHERE user_id = %s FOR UPDATE
-            """, (user_id,))
+                SELECT ds.driver_sponsor_id, ds.sponsor_id, ds.points, ds.status,
+                       d.driver_id
+                FROM DriverSponsor ds
+                JOIN DriverUser d ON d.driver_id = ds.driver_id
+                WHERE d.user_id = %s AND ds.sponsor_id = %s AND ds.status = 'Active'
+                FOR UPDATE
+            """, (user_id, sponsor_id))
             driver = cur.fetchone()
-            if not driver or driver['application_status'] != 'Approved':
+            if not driver:
                 raise RedemptionError('Your sponsor must approve you before you can redeem rewards.')
 
             # Browser retries of the SAME form return the first order, without
@@ -122,10 +113,10 @@ def redeem_reward(user_id, product_id, request_key, reviewed_cost=None):
             if existing:
                 if existing['product_id'] != product_id:
                     raise RedemptionError('This redemption request belongs to another reward.')
-            
+
                 # Release locks because this purchase already exists
                 conn.rollback()
-            
+
                 return existing['redemption_id']
 
             # Match the product against the sponsor recorded for THIS driver,
@@ -360,25 +351,27 @@ def like_pattern(keyword):
     return f'%{escaped}%'
 
 
-# The logged-in driver's catalog access info (sponsor, status, points), shared by the catalog list
-# and the product details page so both apply the same access rules.
-def get_catalog_driver(cur, user_id):
-    cur.execute("""
-        SELECT d.sponsor_id,
-               d.application_status,
-               d.points,
-               s.sponsor_name
-        FROM DriverUser d
-        LEFT JOIN Sponsor s
-            ON s.sponsor_id = d.sponsor_id
-        WHERE d.user_id = %s
-        LIMIT 1
-    """, (user_id,))
-    return cur.fetchone()
+def get_catalog_driver():
+    """The logged-in driver's active sponsorship, shaped like the legacy `driver` dict.
+
+    Returns None when the driver has no active sponsorship (no approved application,
+    dropped from all programs, or none yet). Uses g.active_sponsor, which the
+    load_driver_sponsorship before-request hook resolves from the session.
+    """
+    if not g.active_sponsor or not g.driver:
+        return None
+    return {
+        'driver_id': g.driver['driver_id'],
+        'driver_sponsor_id': g.active_sponsor['driver_sponsor_id'],
+        'sponsor_id': g.active_sponsor['sponsor_id'],
+        'sponsor_name': g.active_sponsor['sponsor_name'],
+        'points': g.active_sponsor['points'],
+        'application_status': 'Approved',
+    }
 
 
 def can_view_catalog(driver):
-    return bool(driver and driver['application_status'] == 'Approved' and driver['sponsor_id'] is not None)
+    return bool(driver and driver['sponsor_id'] is not None)
 
 
 # Driver catalog sort choices: value -> (label, ORDER BY clause). Only these clauses reach SQL.
@@ -387,6 +380,21 @@ DRIVER_CATALOG_SORTS = {
     'price_asc': ('Points: low to high', 'point_cost, product_name'),
     'price_desc': ('Points: high to low', 'point_cost DESC, product_name'),
 }
+
+
+@rewards_bp.post('/driver/switch-sponsor/<int:sponsor_id>')
+@login_required
+def switch_sponsor(sponsor_id):
+    require_role('Driver')
+    check_csrf()
+    match = next((r for r in g.driver_sponsorships if r['sponsor_id'] == sponsor_id), None)
+    if not match:
+        abort(404)
+    session['active_sponsor_id'] = sponsor_id
+    session.pop('cart', None)
+    session.modified = True
+    flash(f"Switched to {match['sponsor_name']}. Your cart was cleared.", 'success')
+    return redirect(request.referrer or '/driver/catalog')
 
 
 @rewards_bp.get('/driver/catalog')
@@ -400,31 +408,27 @@ def driver_catalog():
 
     # Keyword search over the driver's own sponsor's catalog (product name and description)
     search = request.args.get('search', '').strip()[:MAX_CATALOG_SEARCH_LENGTH]
-    
     category = request.args.get('category', '').strip()
-    
+
     if category and category not in CATEGORIES:
         abort(400)
 
-    conn = get_db_connection()
+    driver = get_catalog_driver()
 
-    try:
-        with conn.cursor() as cur:
+    catalog = []
+    categories = []
 
-            driver = get_catalog_driver(cur, g.user['user_id'])
-
-            catalog = []
-            categories = []
-
-            if can_view_catalog(driver):
-
+    if can_view_catalog(driver):
+        conn = get_db_connection()
+        try:
+            with conn.cursor() as cur:
                 cur.execute("""
                     SELECT DISTINCT category FROM ProductCatalog
                     WHERE sponsor_id = %s AND catalog_enabled = TRUE
                       AND content_rating IN ('G', 'PG')
                     ORDER BY category
                 """, (driver['sponsor_id'],))
-                
+
                 categories = [row['category'] for row in cur.fetchall()]
 
                 query = """
@@ -453,8 +457,8 @@ def driver_catalog():
 
                 catalog = cur.fetchall()
 
-    finally:
-        conn.close()
+        finally:
+            conn.close()
 
     return render_template(
         'driver_catalog.html',
@@ -467,7 +471,7 @@ def driver_catalog():
         sort_options=DRIVER_CATALOG_SORTS,
         in_cart=set(cart_ids()),
         max_search_length=MAX_CATALOG_SEARCH_LENGTH
-)
+    )
 
 
 # Product Details: one product from the driver's own sponsor's catalog, with everything the
@@ -491,8 +495,11 @@ MAX_CART_ITEMS = 25
 
 def cart_ids():
     cart = session.get('cart')
-    # A cart left in this browser by a different account never carries over
-    if not isinstance(cart, dict) or cart.get('user_id') != g.user['user_id']:
+    if not isinstance(cart, dict):
+        return []
+    if cart.get('user_id') != g.user['user_id']:
+        return []
+    if cart.get('sponsor_id') != session.get('active_sponsor_id'):
         return []
     return [i for i in cart.get('items', []) if isinstance(i, int)]
 
@@ -503,7 +510,11 @@ def cart_count():
 
 
 def save_cart(ids):
-    session['cart'] = {'user_id': g.user['user_id'], 'items': ids}
+    session['cart'] = {
+        'user_id': g.user['user_id'],
+        'sponsor_id': session.get('active_sponsor_id'),
+        'items': ids,
+    }
 
 
 @rewards_bp.post('/driver/cart/<int:product_id>/add')
@@ -512,12 +523,13 @@ def add_to_cart(product_id):
     require_role('Driver')
     check_csrf()
 
+    driver = get_catalog_driver()
+    if not can_view_catalog(driver):
+        return redirect('/driver/catalog')
+
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            driver = get_catalog_driver(cur, g.user['user_id'])
-            if not can_view_catalog(driver):
-                return redirect('/driver/catalog')
             # Only products from the driver's own sponsor's catalog
             cur.execute("""
                 SELECT product_name, availability AS available
@@ -571,12 +583,13 @@ def driver_cart():
     cart = cart_ids()
     items = []
 
+    driver = get_catalog_driver()
+    if not can_view_catalog(driver):
+        return redirect('/driver/catalog')
+
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            driver = get_catalog_driver(cur, g.user['user_id'])
-            if not can_view_catalog(driver):
-                return redirect('/driver/catalog')
             if cart:
                 placeholders = ', '.join(['%s'] * len(cart))
                 cur.execute(f"""
@@ -621,16 +634,24 @@ def redeem_cart(user_id, product_ids, request_key, reviewed_total):
         raise RedemptionError('There are no rewards to order.')
     keys = {pid: item_request_key(request_key, pid) for pid in product_ids}
 
+    sponsor_id = session.get('active_sponsor_id')
+    if not sponsor_id:
+        raise RedemptionError('You have no active sponsor. Please apply to a sponsor first.')
+
     conn = get_db_connection()
     try:
         conn.begin()
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT driver_id, sponsor_id, points, application_status
-                FROM DriverUser WHERE user_id = %s FOR UPDATE
-            """, (user_id,))
+                SELECT ds.driver_sponsor_id, ds.sponsor_id, ds.points, ds.status,
+                       d.driver_id
+                FROM DriverSponsor ds
+                JOIN DriverUser d ON d.driver_id = ds.driver_id
+                WHERE d.user_id = %s AND ds.sponsor_id = %s AND ds.status = 'Active'
+                FOR UPDATE
+            """, (user_id, sponsor_id))
             driver = cur.fetchone()
-            if not driver or driver['application_status'] != 'Approved':
+            if not driver:
                 raise RedemptionError('Your sponsor must approve you before you can redeem rewards.')
 
             # A resubmitted checkout form returns the orders it already placed
@@ -690,13 +711,14 @@ def driver_cart_checkout():
     require_role('Driver')
     cart = cart_ids()
 
+    driver = get_catalog_driver()
+    if not can_view_catalog(driver):
+        return redirect('/driver/catalog')
+
+    found = {}
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            driver = get_catalog_driver(cur, g.user['user_id'])
-            if not can_view_catalog(driver):
-                return redirect('/driver/catalog')
-            found = {}
             if cart:
                 placeholders = ', '.join(['%s'] * len(cart))
                 cur.execute(f"""
@@ -762,14 +784,13 @@ def confirm_cart_checkout():
 def render_driver_reward(product_id, template):
     require_role('Driver')
 
+    driver = get_catalog_driver()
+    if not can_view_catalog(driver):
+        return redirect('/driver/catalog')
+
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            driver = get_catalog_driver(cur, g.user['user_id'])
-            # Not approved yet, dropped, or rejected: the catalog page explains why
-            if not can_view_catalog(driver):
-                return redirect('/driver/catalog')
-
             # Same visibility rules as the catalog list, so a hidden reward can't be opened by URL
             cur.execute("""
                 SELECT product_id,

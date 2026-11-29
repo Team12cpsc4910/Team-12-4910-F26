@@ -55,7 +55,7 @@
     <section class="panel dash-section" aria-labelledby="points-title">
       <div class="panel-heading">
         <h2 id="points-title">{{ icon('coins', 20) }} Driver point report{% if selected %} <span class="count-pill">{{ selected.first_name }} {{ selected.last_name }}</span>{% endif %}</h2>
-        <a href="/admin/reports/download/points{% if selected_driver_id %}?driver_id={{ selected_driver_id }}{% endif %}" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
+        <a href="/admin/reports/download/points{% if selected_driver_id %}?driver_id={{ selected_driver_id }}{% endif %}{% if selected_sponsor_id %}{{ '&' if selected_driver_id else '?' }}sponsor_id={{ selected_sponsor_id }}{% endif %}" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
       </div>
       <p class="panel-intro">Every point change, newest first. Changes not made by a sponsor user, such as reward orders, show as System.</p>
 
@@ -69,9 +69,18 @@
             {% endfor %}
           </select>
         </label>
+        <label class="filter-field">
+          <span>Sponsor</span>
+          <select id="sponsor_id" name="sponsor_id">
+            <option value="">All sponsors</option>
+            {% for sponsor in sponsors %}
+              <option value="{{ sponsor.sponsor_id }}" {% if sponsor.sponsor_id == selected_sponsor_id %}selected{% endif %}>{{ sponsor.sponsor_name }}</option>
+            {% endfor %}
+          </select>
+        </label>
         <div class="filter-actions">
           <button type="submit" class="button-small">Apply</button>
-          {% if selected_driver_id %}<a href="/admin/reports/points" class="text-link">Clear</a>{% endif %}
+          {% if selected_driver_id or selected_sponsor_id %}<a href="/admin/reports/points" class="text-link">Clear</a>{% endif %}
         </div>
       </form>
 
@@ -82,6 +91,7 @@
               <tr>
                 <th>Date</th>
                 <th>Driver</th>
+                <th>Sponsor</th>
                 <th class="num">Change</th>
                 <th>Changed by</th>
                 <th>Reason</th>
@@ -92,6 +102,7 @@
               <tr>
                 <td data-label="Date" class="date-cell"><span>{{ row.datetime.strftime('%b %d, %Y') }}<small>{{ row.datetime.strftime('%I:%M %p') }}</small></span></td>
                 <td data-label="Driver">{{ row.first_name }} {{ row.last_name }}</td>
+                <td data-label="Sponsor">{{ row.sponsor_name or '—' }}</td>
                 <td data-label="Change" class="num {{ 'points-up' if row.points_change > 0 else 'points-down' }}"><strong>{{ '+' if row.points_change > 0 }}{{ '{:,}'.format(row.points_change) }}</strong></td>
                 <td data-label="Changed by">{{ row.changed_by }}</td>
                 <td data-label="Reason">{{ row.reason }}</td>
@@ -102,7 +113,7 @@
         </div>
         <p class="results-bar">{{ report | length }} point change{{ 's' if report | length != 1 }}</p>
       {% else %}
-        <p class="empty-state">There are no point changes{% if selected_driver_id %} for this driver{% endif %} yet.</p>
+        <p class="empty-state">There are no point changes{% if selected_driver_id or selected_sponsor_id %} for this filter{% endif %} yet.</p>
       {% endif %}
     </section>
 
