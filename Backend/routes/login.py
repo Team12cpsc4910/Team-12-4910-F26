@@ -3,7 +3,8 @@ import io
 
 from flask import Blueprint, request, render_template, session, redirect, g, Response
 from markupsafe import escape
-from werkzeug.security import check_password_hash, generate_password_hash import secrets
+from werkzeug.security import check_password_hash, generate_password_hash
+import secrets
 from database import get_db_connection
 from security import login_required, check_csrf
 from routes.rewards import get_sponsor_catalog, require_role, CatalogValidationError
@@ -39,49 +40,81 @@ def login():
     if not username or not password:
         return login_page_with_error('Enter your username and password.', username)
 
-    if username == "admin" and password == "test":
-        session['username'] = username
-        session['user_type'] = 'Admin'
-        return redirect('/dashboard')
-
-    elif username == "driver" and password == "test":
-        session['username'] = username
-        session['user_type'] = 'Driver'
-        return redirect('/dashboard')
-
-    elif username == "sponsor" and password == "test":
-        session['username'] = username
-        session['user_type'] = 'Sponsor'
-        return redirect('/dashboard')
-
     conn = get_db_connection()
 
     try:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT user_id, username, password_hash, user_type, account_locked
+                SELECT user_id, username, password_hash,
+                       user_type, account_locked,
+                       login_locked, auth_version
                 FROM UserAccount
                 WHERE username = %s
+                FOR UPDATE
             """, (username,))
 
             user = cur.fetchone()
 
+            valid = bool(
+                user and check_password_hash(
+                    user['password_hash'],
+                    password
+                )
+            )
+
+            blocked = False
+
+            if user:
+                blocked = (
+                    user['account_locked']
+                    or user['login_locked']
+                )
+
+                if blocked:
+                    status = 'Locked'
+                elif valid:
+                    status = 'Success'
+                else:
+                    status = 'Failure'
+
+                cur.execute(
+                    'CALL CreateLoginLog(%s, %s)',
+                    (user['user_id'], status)
+                )
+
+            else:
+                check_password_hash(
+                    DUMMY_PASSWORD_HASH,
+                    password
+                )
+
+        conn.commit()
+
+    except Exception:
+        conn.rollback()
+        raise
+
     finally:
         conn.close()
 
-    if user and check_password_hash(user['password_hash'], password):
-        # Checked after the password so a wrong guess can't reveal which accounts are deactivated
-        if user['account_locked']:
-            return login_page_with_error('This account has been deactivated or locked. '
-                                         'Please contact your sponsor or an administrator.', username)
+    if user and valid and not blocked:
+        session.clear()
 
-        session['user_id'] = user['user_id']
-        session['username'] = user['username']
-        session['user_type'] = user['user_type']
+        session.update(
+            user_id=user['user_id'],
+            username=user['username'],
+            user_type=user['user_type'],
+            auth_version=user['auth_version']
+        )
 
         return redirect('/dashboard')
 
-    return login_page_with_error('Invalid username or password. Please try again.', username)
+    return login_page_with_error(
+        'Invalid username or password. '
+        'If your account is locked, use Forgot password '
+        'or contact an administrator.',
+        username
+    )
 
 
 def get_sponsor_point_report(username):
@@ -485,3 +518,78 @@ def change_password():
 def logout():
     session.clear()
     return redirect('/')
+
+@auth_bp.get('/login-history')
+@login_required
+def login_history():
+    from datetime import date
+    from flask import abort
+
+    if session.get('impersonator'):
+        abort(403)
+
+    admin = g.user['user_type'].lower() == 'admin'
+
+    if admin:
+        from routes.admin import require_admin
+        require_admin()
+
+    start = request.args.get('start', '')
+    end = request.args.get('end', '')
+
+    sort = 'ASC' if request.args.get('sort') == 'asc' else 'DESC'
+
+    conditions = []
+    params = []
+
+    if not admin:
+        conditions.append('l.user_id = %s')
+        params.append(g.user['user_id'])
+
+    try:
+        if start:
+            conditions.append('l.datetime >= %s')
+            params.append(date.fromisoformat(start))
+
+        if end:
+            conditions.append(
+                'l.datetime < DATE_ADD(%s, INTERVAL 1 DAY)'
+            )
+            params.append(date.fromisoformat(end))
+
+        if start and end and start > end:
+            abort(400)
+
+    except ValueError:
+        abort(400)
+
+    where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
+
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT u.username, l.status, l.datetime
+                FROM LoginAttemptLog l
+                JOIN UserAccount u ON u.user_id = l.user_id
+                """
+                + where
+                + ' ORDER BY l.datetime ' + sort
+                + ', l.login_log_id ' + sort
+                + ' LIMIT 500',
+                params
+            )
+
+            rows = cur.fetchall()
+
+    finally:
+        conn.close()
+
+    return render_template(
+        'login_history.html',
+        rows=rows,
+        start=start,
+        end=end,
+        sort=sort.lower()
+    )
