@@ -50,7 +50,11 @@
                 {{ icon({'order': 'package', 'points': 'coins'}.get(alert.type, 'bell'), 18) }}
               </span>
               <div class="app-info">
-                <strong>{{ alert.message }}</strong>
+                {% if alert.link %}
+                  <a href="{{ alert.link }}" class="alert-link"><strong>{{ alert.message }}</strong></a>
+                {% else %}
+                  <strong>{{ alert.message }}</strong>
+                {% endif %}
                 <small>{{ alert.created_at.strftime('%b %d, %Y at %I:%M %p') if alert.created_at else '' }}</small>
               </div>
               {% if not alert.is_read %}<span class="new-pill">New</span>{% endif %}

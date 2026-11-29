@@ -1,3 +1,5 @@
+import re
+
 from flask import Blueprint, render_template, request, redirect, g
 
 from database import get_db_connection
@@ -13,7 +15,7 @@ RECENT_ALERT_LIMIT = 30
 # Each alert a driver can turn on or off: DriverUser column -> (alert type, label, description).
 # The column names are fixed here, never taken from the request.
 ALERT_SETTINGS = {
-    'order_alerts': ('order', 'Order placed', 'Get an alert each time you place a reward order.'),
+    'order_alerts': ('order', 'Order placed', 'Get a summary of what you bought each time you place an order.'),
     'point_alerts': ('points', 'Point changes', 'Get an alert when your sponsor adds or removes points.'),
 }
 
@@ -22,14 +24,14 @@ def add_alert(setting, message, *, user_id=None, driver_id=None, unique=False):
     """Record an alert for one driver, unless they turned that kind of alert off.
 
     `setting` is a key of ALERT_SETTINGS. Pass the driver's user_id or driver_id.
-    Called after the action is committed and never raises: an alert problem (for example
-    the alerts table missing on a test database) must not undo or fail the action.
-    With unique=True the same message is only recorded once (a resubmitted checkout).
+    `message` is the text, or a function (cursor, driver_id) -> text for messages built
+    from the database. Called after the action is committed and never raises: an alert
+    problem (for example the alerts table missing on a test database) must not undo or
+    fail the action. With unique=True the same message is only recorded once.
     """
     alert_type = ALERT_SETTINGS[setting][0]
     if not user_id and not driver_id:
         return False
-    message = message[:MAX_ALERT_LENGTH]
     conn = None
     try:
         conn = get_db_connection()
@@ -40,6 +42,9 @@ def add_alert(setting, message, *, user_id=None, driver_id=None, unique=False):
             driver = cur.fetchone()
             if not driver or not driver['enabled']:
                 return False
+            if callable(message):
+                message = message(cur, driver['driver_id'])
+            message = message[:MAX_ALERT_LENGTH]
             if unique:
                 cur.execute("""
                     SELECT notification_id FROM DriverNotification
@@ -61,9 +66,64 @@ def add_alert(setting, message, *, user_id=None, driver_id=None, unique=False):
             conn.close()
 
 
-def add_order_alert(user_id, message):
-    """"Order placed" alert; the message includes the order number, so it's only recorded once."""
-    return add_alert('order_alerts', message, user_id=user_id, unique=True)
+def order_summary(cur, driver_id, redemption_ids):
+    """One-line record of an order, e.g. "Orders #42, #43 placed: Hades (2,499 pts),
+    Celeste (1,999 pts). Total: 4,498 points." Built from the saved order rows, so it
+    shows exactly what was bought. Long carts end with "+ N more" to fit the column."""
+    ids = sorted(set(redemption_ids))
+    placeholders = ', '.join(['%s'] * len(ids))
+    cur.execute(f"""
+        SELECT redemption_id, product_name, points_spent
+        FROM RewardRedemption
+        WHERE driver_id = %s AND redemption_id IN ({placeholders})
+        ORDER BY redemption_id
+    """, (driver_id, *ids))
+    rows = cur.fetchall()
+
+    # Only this driver's orders count, and a long list of numbers would crowd out the rewards
+    found = [row['redemption_id'] for row in rows] or ids
+    if len(found) == 1:
+        header = f'Order #{found[0]} placed'
+    elif len(found) <= 3:
+        header = 'Orders ' + ', '.join(f'#{i}' for i in found) + ' placed'
+    else:
+        header = f'{len(found)} orders placed'
+    if not rows:
+        return header + '.'
+    total = f" Total: {sum(row['points_spent'] for row in rows):,} points."
+    items = [f"{row['product_name']} ({row['points_spent']:,} pts)" for row in rows]
+    # Keep as many rewards as fit, then say how many more there were
+    for shown in range(len(items), 0, -1):
+        rest = len(items) - shown
+        listed = ', '.join(items[:shown]) + (f' + {rest} more' if rest else '')
+        message = f'{header}: {listed}.{total}'
+        if len(message) <= MAX_ALERT_LENGTH:
+            return message
+    return f'{header}: {len(items)} rewards.{total}'
+
+
+def add_order_alert(user_id, redemption_ids):
+    """Order summary alert after checkout. The message starts with the order numbers,
+    so a resubmitted checkout doesn't record it twice."""
+    if not redemption_ids:
+        return False
+    return add_alert('order_alerts', lambda cur, driver_id: order_summary(cur, driver_id, redemption_ids),
+                     user_id=user_id, unique=True)
+
+
+ONE_ORDER = re.compile(r'^Order #(\d+) placed')
+SEVERAL_ORDERS = re.compile(r'^(Orders #\d+|\d+ orders placed)')
+
+
+def order_link(alert):
+    """Where an order alert should link: that order's page, or the order list for several."""
+    if alert['type'] != 'order':
+        return None
+    message = alert['message'] or ''
+    one = ONE_ORDER.match(message)
+    if one:
+        return f'/driver/orders/{one.group(1)}'
+    return '/dashboard#orders' if SEVERAL_ORDERS.match(message) else None
 
 
 def add_point_alert(driver_id, message):
@@ -118,6 +178,8 @@ def driver_alerts():
                     LIMIT %s
                 """, (settings['driver_id'], RECENT_ALERT_LIMIT))
                 alerts = cur.fetchall()
+                for alert in alerts:
+                    alert['link'] = order_link(alert)
                 if any(not alert['is_read'] for alert in alerts):
                     cur.execute('UPDATE DriverNotification SET is_read = TRUE WHERE driver_id = %s AND is_read = FALSE',
                                 (settings['driver_id'],))

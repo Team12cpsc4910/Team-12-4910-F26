@@ -182,7 +182,7 @@ def redeem_product(product_id):
         if product_id in cart:
             save_cart([i for i in cart if i != product_id])
         from routes.alerts import add_order_alert
-        add_order_alert(g.user['user_id'], f'Order #{redemption_id} placed for {reviewed_cost:,} points.')
+        add_order_alert(g.user['user_id'], [redemption_id])
         flash(f'Reward order #{redemption_id} confirmed. Check My Reward Orders for its status.', 'success')
     return redirect('/dashboard')
 
@@ -752,9 +752,7 @@ def confirm_cart_checkout():
     save_cart([i for i in cart_ids() if i not in product_ids])
     count = len(redemption_ids)
     from routes.alerts import add_order_alert
-    add_order_alert(g.user['user_id'],
-                    f'Order #{min(redemption_ids)} placed: {count} reward{"s" if count != 1 else ""} '
-                    f'for {reviewed_total:,} points.')
+    add_order_alert(g.user['user_id'], redemption_ids)
     flash(f'Order confirmed: {count} reward{"s" if count != 1 else ""} for {reviewed_total} points '
           f'(order{"s" if count != 1 else ""} #{", #".join(str(i) for i in sorted(redemption_ids))}). '
           'Check My Reward Orders for status.', 'success')

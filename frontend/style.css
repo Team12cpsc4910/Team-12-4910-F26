@@ -4900,3 +4900,7 @@ button.alert-save {
   flex-direction: column;
   gap: 10px;
 }
+
+.alert-link:hover strong {
+  color: #00e676;
+}
