@@ -87,7 +87,7 @@ def update_sponsor_user(sponsor_user_id, values):
     if not values['sponsor_id'].isdigit():
         raise AdminError('Choose a sponsor company.')
 
-        conn = get_db_connection()
+    conn = get_db_connection()
 
     try:
         result = call_proc(
@@ -178,77 +178,77 @@ def update_admin_user(admin_user_id, values):
     if len(values['email']) > 100 or not re.fullmatch(EMAIL_PATTERN, values['email']):
         raise AdminError('Enter a valid email address.')
 
-        conn = get_db_connection()
+    conn = get_db_connection()
 
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    'SELECT user_id FROM AdminUser '
-                    'WHERE admin_user_id = %s FOR UPDATE',
-                    (admin_user_id,)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                'SELECT user_id FROM AdminUser '
+                'WHERE admin_user_id = %s FOR UPDATE',
+                (admin_user_id,)
+            )
+
+            admin_user = cur.fetchone()
+
+            if not admin_user:
+                return False
+
+            cur.execute("""
+                SELECT user_id FROM UserAccount
+                WHERE (username = %s OR email = %s)
+                AND user_id != %s
+            """, (
+                values['username'],
+                values['email'],
+                admin_user['user_id']
+            ))
+
+            if cur.fetchone():
+                raise AdminError(
+                    'That username or email is already used by another account.'
                 )
-    
-                admin_user = cur.fetchone()
-    
-                if not admin_user:
-                    return False
-    
-                cur.execute("""
-                    SELECT user_id FROM UserAccount
-                    WHERE (username = %s OR email = %s)
-                    AND user_id != %s
-                """, (
-                    values['username'],
-                    values['email'],
-                    admin_user['user_id']
-                ))
-    
-                if cur.fetchone():
-                    raise AdminError(
-                        'That username or email is already used by another account.'
-                    )
-    
+
+            cur.execute("""
+                UPDATE UserAccount
+                SET username = %s,
+                    email = %s,
+                    account_locked = %s
+                WHERE user_id = %s
+            """, (
+                values['username'],
+                values['email'],
+                values['account_locked'],
+                admin_user['user_id']
+            ))
+
+            if not values['account_locked']:
                 cur.execute("""
                     UPDATE UserAccount
-                    SET username = %s,
-                        email = %s,
-                        account_locked = %s
+                    SET failed_logins = 0,
+                        login_locked = FALSE
                     WHERE user_id = %s
-                """, (
-                    values['username'],
-                    values['email'],
-                    values['account_locked'],
-                    admin_user['user_id']
-                ))
-    
-                if not values['account_locked']:
-                    cur.execute("""
-                        UPDATE UserAccount
-                        SET failed_logins = 0,
-                            login_locked = FALSE
-                        WHERE user_id = %s
-                    """, (admin_user['user_id'],))
-    
-                cur.execute("""
-                    UPDATE AdminUser
-                    SET first_name = %s,
-                        last_name = %s
-                    WHERE admin_user_id = %s
-                """, (
-                    values['first_name'],
-                    values['last_name'],
-                    admin_user_id
-                ))
-    
-            conn.commit()
-            return True
-    
-        except Exception:
-            conn.rollback()
-            raise
-    
-        finally:
-            conn.close()
+                """, (admin_user['user_id'],))
+
+            cur.execute("""
+                UPDATE AdminUser
+                SET first_name = %s,
+                    last_name = %s
+                WHERE admin_user_id = %s
+            """, (
+                values['first_name'],
+                values['last_name'],
+                admin_user_id
+            ))
+
+        conn.commit()
+        return True
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
 
 def validate_new_password(new_password, confirm_password):
     if not 8 <= len(new_password) <= 128:
@@ -309,7 +309,7 @@ def get_resettable_user(user_id):
 
 def reset_user_password(admin_user_id, user_id, new_password, confirm_password):
     validate_new_password(new_password, confirm_password)
-        conn = get_db_connection()
+    conn = get_db_connection()
 
     try:
         with conn.cursor() as cur:
