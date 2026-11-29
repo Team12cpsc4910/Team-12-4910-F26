@@ -29,13 +29,13 @@
 
     <section class="page-heading">
       <div class="heading-with-avatar">
-        <span class="app-icon avatar-initials avatar-md {{ 'is-muted' if user.account_locked else 'is-approved' }}" aria-hidden="true">
+        <span class="app-icon avatar-initials avatar-md {{ 'is-muted' if (user.account_locked or user.login_locked) else 'is-approved' }}" aria-hidden="true">
           {{ ((user.first_name or '?')[0] ~ (user.last_name or '')[:1]) | upper }}
         </span>
         <div>
           <h1 class="order-title">
             {{ name }}
-            {% if user.account_locked %}<span class="status dropped">{{ icon('lock', 12) }} Locked</span>{% else %}<span class="status approved">Active</span>{% endif %}
+           {% if user.account_locked or user.login_locked %}<span class="status dropped">{{ icon('lock', 12) }} Locked</span>{% else %}<span class="status approved">Active</span>{% endif %}
           </h1>
           <p>@{{ user.username }} &middot; Sponsor user at {{ user.sponsor_name }}</p>
         </div>
@@ -59,7 +59,7 @@
           <div><dt>Email</dt><dd>{% if user.email %}<a href="mailto:{{ user.email }}">{{ user.email }}</a>{% else %}—{% endif %}</dd></div>
           <div>
             <dt>Status</dt>
-            <dd>{% if user.account_locked %}Locked (can't log in){% else %}Active{% endif %}</dd>
+            <dd>{% if user.account_locked or user.login_locked %}Locked (can't log in){% else %}Active{% endif %}</dd>
           </div>
           <div>
             <dt>Failed logins</dt>
