@@ -1,6 +1,7 @@
 from flask import Blueprint, render_template, request, session, redirect, abort, flash
 
 from database import get_db_connection
+from db_procs import call_proc
 from security import check_csrf
 
 applications_bp = Blueprint('applications', __name__)
@@ -40,6 +41,7 @@ def get_pending_applications(username):
             conn.close()
     return applications
 
+
 def get_approved_applications(username):
     applications = []
     conn = None
@@ -50,16 +52,12 @@ def get_approved_applications(username):
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT a.app_id,
+                       a.sponsor_id,
                        s.sponsor_name,
                        a.state,
                        (SELECT MAX(l.datetime)
                         FROM DriverAppLog l
-                        WHERE l.app_id = a.app_id) AS decided,
-                       CASE
-                           WHEN d.application_status = 'Approved'
-                           AND d.sponsor_id = a.sponsor_id
-                           THEN 1 ELSE 0
-                       END AS is_current_sponsor
+                        WHERE l.app_id = a.app_id) AS decided
                 FROM DriverApp a
                 JOIN DriverUser d ON a.driver_id = d.driver_id
                 JOIN UserAccount u ON d.user_id = u.user_id
@@ -79,6 +77,7 @@ def get_approved_applications(username):
             conn.close()
 
     return applications
+
 
 def get_rejected_applications(username):
     applications = []
@@ -146,51 +145,25 @@ def submit_application(username, sponsor_id, message):
     if len(message) > MAX_APPLICATION_LENGTH:
         raise ApplicationError(f'Your message must be {MAX_APPLICATION_LENGTH} characters or fewer.')
 
-    conn = None
+    conn = get_db_connection()
     try:
-        conn = get_db_connection()
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT d.driver_id
-                FROM DriverUser d
+                SELECT d.driver_id FROM DriverUser d
                 JOIN UserAccount u ON d.user_id = u.user_id
                 WHERE u.username = %s
             """, (username,))
-            driver = cur.fetchone()
-            if not driver:
+            row = cur.fetchone()
+            if not row:
                 raise ApplicationError('Only driver accounts can submit applications.')
-
-            cur.execute('SELECT sponsor_id FROM Sponsor WHERE sponsor_id = %s', (int(sponsor_id),))
-            if not cur.fetchone():
-                raise ApplicationError('Please choose a sponsor.')
-
-            # One pending application per sponsor, so a driver can't flood a company
-            cur.execute("""
-                SELECT app_id FROM DriverApp
-                WHERE driver_id = %s AND sponsor_id = %s AND LOWER(state) = 'pending'
-            """, (driver['driver_id'], int(sponsor_id)))
-            if cur.fetchone():
-                raise ApplicationError('You already have a pending application with this sponsor.')
-
-            cur.execute("""
-                INSERT INTO DriverApp (driver_id, sponsor_id, app)
-                VALUES (%s, %s, %s)
-            """, (driver['driver_id'], int(sponsor_id), message))
-            # An account becomes Pending only after a real application is submitted.
-            # Preserve Approved/Dropped if the driver already has sponsor history.
-            cur.execute("""
-                UPDATE DriverUser SET application_status = 'Pending'
-                WHERE driver_id = %s AND application_status IN ('Not Applied', 'Rejected')
-            """, (driver['driver_id'],))
-        conn.commit()
-    except ApplicationError:
-        raise
-    except Exception as e:
-        print(f"Database error: {e}")
-        raise ApplicationError('Your application could not be submitted right now. Please try again later.')
     finally:
-        if conn and conn.open:
-            conn.close()
+        conn.close()
+
+    try:
+        call_proc('SubmitDriverApplication',
+                  row['driver_id'], int(sponsor_id), message, out_count=1)
+    except ValueError as exc:
+        raise ApplicationError(str(exc)) from None
 
 
 @applications_bp.route('/applications/new', methods=['GET', 'POST'])
@@ -314,34 +287,26 @@ def approve_application(username, app_id):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            sponsor_id = find_sponsor_id(cur, username)
-            if not sponsor_id:
-                return False
             cur.execute("""
-                SELECT driver_id, state FROM DriverApp
-                WHERE app_id = %s AND sponsor_id = %s
-                FOR UPDATE
-            """, (app_id, sponsor_id))
-            application = cur.fetchone()
-            if not application:
+                SELECT su.sponsor_user_id
+                FROM DriverApp a
+                JOIN SponsorUser su ON su.sponsor_id = a.sponsor_id
+                JOIN UserAccount u ON u.user_id = su.user_id
+                WHERE a.app_id = %s AND u.username = %s
+            """, (app_id, username))
+            row = cur.fetchone()
+            if not row:
                 return False
-            if application['state'].lower() != 'pending':
-                raise ApplicationError(f"This application has already been {application['state'].lower()}.")
-
-            cur.execute("UPDATE DriverApp SET state = 'approved' WHERE app_id = %s", (app_id,))
-            # DriverUser holds a single sponsor_id, so joining this program moves the driver to this sponsor
-            cur.execute("""
-                UPDATE DriverUser
-                SET application_status = 'Approved', sponsor_id = %s
-                WHERE driver_id = %s
-            """, (sponsor_id, application['driver_id']))
-        conn.commit()
-        return True
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         conn.close()
+
+    try:
+        result = call_proc('EnrollDriverWithSponsor',
+                           app_id, row['sponsor_user_id'], out_count=1)
+        return bool(result['out'][0])
+    except ValueError as exc:
+        raise ApplicationError(str(exc)) from None
+
 
 def reject_application(username, app_id, reason):
     reason = (reason or '').strip()
@@ -353,58 +318,25 @@ def reject_application(username, app_id, reason):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            sponsor_id = find_sponsor_id(cur, username)
-            if not sponsor_id:
+            cur.execute("""
+                SELECT su.sponsor_user_id
+                FROM DriverApp a
+                JOIN SponsorUser su ON su.sponsor_id = a.sponsor_id
+                JOIN UserAccount u ON u.user_id = su.user_id
+                WHERE a.app_id = %s AND u.username = %s
+            """, (app_id, username))
+            row = cur.fetchone()
+            if not row:
                 return False
-            cur.execute("""
-                SELECT driver_id, state FROM DriverApp
-                WHERE app_id = %s AND sponsor_id = %s
-                FOR UPDATE
-            """, (app_id, sponsor_id))
-            application = cur.fetchone()
-            if not application:
-                return False
-            if application['state'].lower() != 'pending':
-                raise ApplicationError(f"This application has already been {application['state'].lower()}.")
-
-            cur.execute('SELECT COALESCE(MAX(app_log_id), 0) AS last_id FROM DriverAppLog WHERE app_id = %s',
-                        (app_id,))
-            last_id = cur.fetchone()['last_id']
-
-            cur.execute("UPDATE DriverApp SET state = 'rejected' WHERE app_id = %s", (app_id,))
-
-            # The log_updated_app trigger (if installed) logs a generic "App updated" row.
-            # Put the sponsor's reason on that row; otherwise write the log row here.
-            cur.execute("""
-                SELECT app_log_id FROM DriverAppLog
-                WHERE app_id = %s AND app_log_id > %s
-                ORDER BY app_log_id DESC LIMIT 1
-            """, (app_id, last_id))
-            logged = cur.fetchone()
-            if logged:
-                cur.execute('UPDATE DriverAppLog SET reason = %s WHERE app_log_id = %s',
-                            (reason, logged['app_log_id']))
-            else:
-                cur.execute('INSERT INTO DriverAppLog (app_id, reason) VALUES (%s, %s)', (app_id, reason))
-
-            # When the last pending application is rejected, stop showing the
-            # driver as Pending. Never overwrite a separate Approved/Dropped status.
-            cur.execute("""
-                SELECT app_id FROM DriverApp
-                WHERE driver_id = %s AND LOWER(state) = 'pending' LIMIT 1
-            """, (application['driver_id'],))
-            if not cur.fetchone():
-                cur.execute("""
-                    UPDATE DriverUser SET application_status = 'Rejected'
-                    WHERE driver_id = %s AND application_status = 'Pending'
-                """, (application['driver_id'],))
-        conn.commit()
-        return True
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         conn.close()
+
+    try:
+        result = call_proc('RejectDriverApplication',
+                           app_id, row['sponsor_user_id'], reason, out_count=1)
+        return bool(result['out'][0])
+    except ValueError as exc:
+        raise ApplicationError(str(exc)) from None
 
 
 @applications_bp.route('/sponsor/applications')
@@ -449,6 +381,7 @@ def approve_sponsor_application(app_id):
         application = get_sponsor_application(session['username'], app_id)
         return render_template('sponsor_application.html', application=application, error=str(exc)), 409
     return redirect('/sponsor/applications?approved=1')
+
 
 @applications_bp.route('/sponsor/applications/<int:app_id>/reject', methods=['POST'])
 def reject_sponsor_application(app_id):

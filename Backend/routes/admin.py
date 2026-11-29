@@ -9,6 +9,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from database import get_db_connection
 from routes.applications import get_sponsors
 from security import login_required, check_csrf
+from db_procs import call_proc
+from pymysql.cursors import DictCursor
+
 
 admin_bp = Blueprint('admin', __name__)
 
@@ -18,6 +21,7 @@ EMAIL_PATTERN = r'[^\s@]+@[^\s@]+\.[^\s@]+'
 
 class AdminError(ValueError):
     pass
+
 
 def require_admin():
     if g.user['user_type'].lower() != 'admin':
@@ -72,6 +76,7 @@ def get_sponsor_user(sponsor_user_id):
     finally:
         conn.close()
 
+
 def update_sponsor_user(sponsor_user_id, values):
     if not all(1 <= len(values[k]) <= 50 for k in ('first_name', 'last_name')):
         raise AdminError('Enter first and last names of up to 50 characters each.')
@@ -82,18 +87,19 @@ def update_sponsor_user(sponsor_user_id, values):
     if not values['sponsor_id'].isdigit():
         raise AdminError('Choose a sponsor company.')
 
-    conn = get_db_connection()
     try:
-        with conn.cursor() as cur:
-            cur.execute('SELECT user_id FROM SponsorUser WHERE sponsor_user_id = %s FOR UPDATE',
-                        (sponsor_user_id,))
-            sponsor_user = cur.fetchone()
-            if not sponsor_user:
-                return False
-
-            cur.execute('SELECT sponsor_id FROM Sponsor WHERE sponsor_id = %s', (values['sponsor_id'],))
-            if not cur.fetchone():
-                raise AdminError('Choose a sponsor company.')
+        result = call_proc(
+            'UpdateSponsorAccount',
+            sponsor_user_id,
+            values['first_name'], values['last_name'],
+            values['username'], values['email'],
+            int(values['sponsor_id']),
+            bool(values['account_locked']),
+            out_count=1,
+        )
+        return bool(result['out'][0])
+    except ValueError as exc:
+        raise AdminError(str(exc)) from None
 
             cur.execute("""
                 SELECT user_id FROM UserAccount
@@ -161,6 +167,7 @@ def get_admin_user(admin_user_id):
     finally:
         conn.close()
 
+
 def update_admin_user(admin_user_id, values):
     if not all(1 <= len(values[k]) <= 50 for k in ('first_name', 'last_name')):
         raise AdminError('Enter first and last names of up to 50 characters each.')
@@ -169,7 +176,6 @@ def update_admin_user(admin_user_id, values):
     if len(values['email']) > 100 or not re.fullmatch(EMAIL_PATTERN, values['email']):
         raise AdminError('Enter a valid email address.')
 
-    conn = get_db_connection()
     try:
         with conn.cursor() as cur:
             cur.execute('SELECT user_id FROM AdminUser WHERE admin_user_id = %s FOR UPDATE',
@@ -194,18 +200,6 @@ def update_admin_user(admin_user_id, values):
                cur.execute('UPDATE UserAccount SET failed_logins = 0, ' 'login_locked = FALSE WHERE user_id = %s',
                             (admin_user['user_id'],))
 
-            cur.execute("""
-                UPDATE AdminUser
-                SET first_name = %s, last_name = %s
-                WHERE admin_user_id = %s
-            """, (values['first_name'], values['last_name'], admin_user_id))
-        conn.commit()
-        return True
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
 
 def validate_new_password(new_password, confirm_password):
     if not 8 <= len(new_password) <= 128:
@@ -222,10 +216,9 @@ def change_own_password(user_id, current_password, new_password, confirm_passwor
     validate_new_password(new_password, confirm_password)
 
     conn = get_db_connection()
-
     try:
         with conn.cursor() as cur:
-            cur.execute('SELECT password_hash FROM UserAccount WHERE user_id = %s FOR UPDATE', (user_id,))
+            cur.execute('SELECT password_hash FROM UserAccount WHERE user_id = %s', (user_id,))
             account = cur.fetchone()
             if not account or not check_password_hash(account['password_hash'], current_password):
                 raise AdminError('Your current password is incorrect.')
@@ -250,6 +243,9 @@ def change_own_password(user_id, current_password, new_password, confirm_passwor
     finally:
         conn.close()
 
+    call_proc('ChangeOwnPassword', user_id, generate_password_hash(new_password))
+
+
 # The driver or sponsor account an admin is resetting, or None if it doesn't exist or is an admin account.
 def get_resettable_user(user_id):
     conn = get_db_connection()
@@ -267,7 +263,6 @@ def get_resettable_user(user_id):
 def reset_user_password(admin_user_id, user_id, new_password, confirm_password):
     validate_new_password(new_password, confirm_password)
 
-    conn = get_db_connection()
     try:
         with conn.cursor() as cur:
             cur.execute("""
@@ -310,7 +305,9 @@ def get_drivers():
                        u.username, (u.account_locked OR u.login_locked) AS account_locked, s.sponsor_name
                 FROM DriverUser d
                 JOIN UserAccount u ON d.user_id = u.user_id
-                LEFT JOIN Sponsor s ON d.sponsor_id = s.sponsor_id
+                LEFT JOIN DriverSponsor ds ON ds.driver_id = d.driver_id AND ds.status = 'Active'
+                LEFT JOIN Sponsor s ON ds.sponsor_id = s.sponsor_id
+                GROUP BY d.driver_id
                 ORDER BY d.last_name, d.first_name
             """)
             drivers = cur.fetchall()
@@ -332,7 +329,7 @@ def get_admin_overview():
             cur.execute("""
                 SELECT
                     (SELECT COUNT(*) FROM DriverUser) AS drivers,
-                    (SELECT COUNT(*) FROM DriverUser WHERE application_status = 'Approved') AS active_drivers,
+                    (SELECT COUNT(DISTINCT driver_id) FROM DriverSponsor WHERE status = 'Active') AS active_drivers,
                     (SELECT COUNT(*) FROM Sponsor) AS sponsors,
                     (SELECT COUNT(*) FROM DriverApp WHERE LOWER(state) = 'pending') AS pending_applications,
                     (SELECT COUNT(*) FROM RewardRedemption WHERE status = 'Requested') AS open_orders,
@@ -346,12 +343,14 @@ def get_admin_overview():
         if conn and conn.open:
             conn.close()
 
+
 @admin_bp.route('/admin/sponsor-users')
 @login_required
 def admin_sponsor_users():
     require_admin()
     return render_template('admin_sponsor_users.html', sponsor_users=get_sponsor_users(),
                            password_reset=request.args.get('password_reset') == '1')
+
 
 @admin_bp.route('/admin/sponsor-users/<int:sponsor_user_id>')
 @login_required
@@ -362,6 +361,7 @@ def admin_sponsor_user(sponsor_user_id):
         abort(404)
     return render_template('admin_sponsor_user.html', sponsor_user=sponsor_user,
                            updated=request.args.get('updated') == '1')
+
 
 @admin_bp.route('/admin/sponsor-users/<int:sponsor_user_id>/edit', methods=['GET', 'POST'])
 @login_required
@@ -391,6 +391,7 @@ def edit_sponsor_user(sponsor_user_id):
     return render_template('admin_sponsor_user_form.html', sponsor_user=sponsor_user, values=values,
                            sponsors=get_sponsors(), error=error), (400 if error else 200)
 
+
 @admin_bp.route('/admin/admin-users')
 @login_required
 def admin_admin_users():
@@ -407,6 +408,7 @@ def admin_admin_user(admin_user_id):
         abort(404)
     return render_template('admin_admin_user.html', admin_user=admin_user,
                            updated=request.args.get('updated') == '1')
+
 
 @admin_bp.route('/admin/admin-users/<int:admin_user_id>/edit', methods=['GET', 'POST'])
 @login_required
@@ -441,6 +443,7 @@ def edit_admin_user(admin_user_id):
     return render_template('admin_admin_user_form.html', admin_user=admin_user, values=values,
                            is_self=is_self, error=error), (400 if error else 200)
 
+
 @admin_bp.route('/admin/password', methods=['GET', 'POST'])
 @login_required
 def admin_change_password():
@@ -459,6 +462,7 @@ def admin_change_password():
 
     return render_template('admin_password_form.html', error=error), (400 if error else 200)
 
+
 @admin_bp.route('/admin/drivers')
 @login_required
 def admin_drivers():
@@ -466,6 +470,7 @@ def admin_drivers():
     return render_template('admin_drivers.html', drivers=get_drivers(),
                            locked=request.args.get('locked') == '1',
                            password_reset=request.args.get('password_reset') == '1')
+
 
 @admin_bp.route('/admin/drivers/<int:driver_id>/assume', methods=['POST'])
 @login_required
@@ -515,6 +520,7 @@ def stop_assuming():
     session['auth_version'] = admin.get('auth_version')
     return redirect('/admin/drivers')
 
+
 @admin_bp.route('/admin/users/<int:user_id>/reset-password', methods=['GET', 'POST'])
 @login_required
 def admin_reset_password(user_id):
@@ -539,6 +545,7 @@ def admin_reset_password(user_id):
 
     return render_template('admin_reset_password.html', target=target, error=error), (400 if error else 200)
 
+
 def get_sales_by_sponsor():
     conn = get_db_connection()
     try:
@@ -556,6 +563,7 @@ def get_sales_by_sponsor():
             return cur.fetchall()
     finally:
         conn.close()
+
 
 def get_sales_by_driver(sponsor_id=None):
     conn = get_db_connection()
@@ -577,6 +585,7 @@ def get_sales_by_driver(sponsor_id=None):
     finally:
         conn.close()
 
+
 def get_sales_details(sponsor_id=None):
     conn = get_db_connection()
     try:
@@ -595,6 +604,7 @@ def get_sales_details(sponsor_id=None):
     finally:
         conn.close()
 
+
 @admin_bp.route('/admin/reports')
 @login_required
 def admin_reports():
@@ -607,19 +617,24 @@ def admin_reports():
                            sales_details=get_sales_details(sponsor_id) if detailed else None,
                            selected_sponsor_id=sponsor_id)
 
-def get_point_report(driver_id=None):
+
+def get_point_report(driver_id=None, sponsor_id=None):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT d.first_name, d.last_name, p.datetime, p.points_change, p.reason,
-                       COALESCE(CONCAT(su.first_name, ' ', su.last_name), 'System') AS changed_by
+                       COALESCE(CONCAT(su.first_name, ' ', su.last_name), 'System') AS changed_by,
+                       s.sponsor_name
                 FROM PointChangeLog p
-                JOIN DriverUser d ON p.driver_id = d.driver_id
+                JOIN DriverSponsor ds ON p.driver_sponsor_id = ds.driver_sponsor_id
+                JOIN DriverUser d ON ds.driver_id = d.driver_id
+                JOIN Sponsor s ON ds.sponsor_id = s.sponsor_id
                 LEFT JOIN SponsorUser su ON p.sponsor_user_id = su.sponsor_user_id
-                WHERE %s IS NULL OR p.driver_id = %s
+                WHERE (%s IS NULL OR ds.driver_id = %s)
+                  AND (%s IS NULL OR ds.sponsor_id = %s)
                 ORDER BY p.datetime DESC, p.point_log_id DESC
-            """, (driver_id, driver_id))
+            """, (driver_id, driver_id, sponsor_id, sponsor_id))
             return cur.fetchall()
     finally:
         conn.close()
@@ -630,14 +645,22 @@ def get_point_report(driver_id=None):
 def admin_point_report():
     require_admin()
     driver_id = request.args.get('driver_id', type=int)
-    return render_template('admin_point_report.html', drivers=get_drivers(),
-                           report=get_point_report(driver_id), selected_driver_id=driver_id)
+    sponsor_id = request.args.get('sponsor_id', type=int)
+    return render_template(
+        'admin_point_report.html',
+        drivers=get_drivers(),
+        sponsors=get_sponsors(),
+        report=get_point_report(driver_id, sponsor_id),
+        selected_driver_id=driver_id,
+        selected_sponsor_id=sponsor_id,
+    )
 
 
 def csv_safe(value):
     if isinstance(value, str) and value[:1] in ('=', '+', '-', '@', '\t', '\r'):
         return "'" + value
     return value
+
 
 @admin_bp.route('/admin/reports/download/<report>')
 @login_required
@@ -661,9 +684,10 @@ def admin_report_csv(report):
                  r['points_spent'], f"{r['sale_amount']:.2f}", r['status']]
                 for r in get_sales_details(sponsor_id)]
     elif report == 'points':
-        header = ['Driver', 'Date', 'Change', 'Changed By', 'Reason']
-        rows = [[f"{r['first_name']} {r['last_name']}", r['datetime'], r['points_change'], r['changed_by'], r['reason']]
-                for r in get_point_report(driver_id)]
+        header = ['Driver', 'Date', 'Change', 'Changed By', 'Reason', 'Sponsor']
+        rows = [[f"{r['first_name']} {r['last_name']}", r['datetime'], r['points_change'],
+                 r['changed_by'], r['reason'], r['sponsor_name'] or '']
+                for r in get_point_report(driver_id, sponsor_id)]
     else:
         abort(404)
 
@@ -673,6 +697,7 @@ def admin_report_csv(report):
     writer.writerows([[csv_safe(value) for value in row] for row in rows])
     return Response(output.getvalue(), mimetype='text/csv',
                     headers={'Content-Disposition': f'attachment; filename={report}.csv'})
+
 
 def get_application_log(sponsor_id=None):
     conn = get_db_connection()

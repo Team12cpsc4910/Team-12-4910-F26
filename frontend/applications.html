@@ -19,8 +19,6 @@
   {% if value and value.strftime is defined %}{{ value.strftime('%b %d, %Y') }}{% else %}{{ value or '—' }}{% endif %}
 {%- endmacro %}
 
-{% set current = approved | selectattr('is_current_sponsor') | first %}
-
 <div class="page">
   <main>
 
@@ -48,17 +46,18 @@
       </div>
     {% endfor %}
 
-    {% if current %}
+    {% if approved %}
       <div class="notice notice-success notice-with-icon" role="status">
         {{ icon('badge-check', 18) }}
-        <span>You're in <strong>{{ current.sponsor_name }}</strong>'s program.</span>
-        <a href="/driver/catalog" class="notice-action">View rewards catalog {{ icon('arrow-right', 16) }}</a>
+        <span>You're in
+          {% for app in approved %}<strong>{{ app.sponsor_name }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}
+          {% if approved | length == 1 %}program{% else %}programs{% endif %}.
+        </span>
       </div>
     {% endif %}
 
     <div class="app-sections">
 
-      <!-- Waiting on a sponsor -->
       <section class="panel" aria-labelledby="pending-title">
         <div class="panel-heading">
           <h2 id="pending-title">Pending <span class="count-pill">{{ pending | length }}</span></h2>
@@ -84,7 +83,6 @@
         {% endif %}
       </section>
 
-      <!-- Accepted -->
       <section class="panel" aria-labelledby="approved-title">
         <div class="panel-heading">
           <h2 id="approved-title">Approved <span class="count-pill">{{ approved | length }}</span></h2>
@@ -97,14 +95,23 @@
               <div class="app-info">
                 <strong>{{ app.sponsor_name }}</strong>
                 <small>
-                  Approved {{ day(app.decided) }} &middot;
-                  {% if app.is_current_sponsor %}Your current sponsor{% else %}Previous sponsor{% endif %}
+                  Approved {{ day(app.decided) }}
+                  {% if active_sponsor and app.sponsor_id == active_sponsor.sponsor_id %}
+                    &middot; Currently browsing
+                  {% else %}
+                    &middot; Active membership
+                  {% endif %}
                 </small>
               </div>
               <div class="app-side">
                 <span class="status approved">{{ app.state | capitalize }}</span>
-                {% if app.is_current_sponsor %}
+                {% if active_sponsor and app.sponsor_id == active_sponsor.sponsor_id %}
                   <a href="/driver/catalog" class="text-link">View catalog</a>
+                {% else %}
+                  <form method="POST" action="/driver/switch-sponsor/{{ app.sponsor_id }}" class="inline-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="text-link">Shop this sponsor</button>
+                  </form>
                 {% endif %}
               </div>
             </li>
@@ -115,7 +122,6 @@
         {% endif %}
       </section>
 
-      <!-- Turned down -->
       <section class="panel" aria-labelledby="rejected-title">
         <div class="panel-heading">
           <h2 id="rejected-title">Rejected <span class="count-pill">{{ rejected | length }}</span></h2>

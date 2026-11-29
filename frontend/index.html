@@ -23,7 +23,7 @@
     </a>
     <nav class="site-nav" aria-label="Main">
       <a href="https://main.d13wzj1s6istn6.amplifyapp.com/about.html">About</a>
-      <a class="nav-cta" href="https://team12-backend-api.duckdns.org/register">Create Account</a>
+      <a class="nav-cta js-register-link" href="/register">Create Account</a>
     </nav>
   </header>
 
@@ -58,7 +58,7 @@
 
       <!-- login-error -->
 
-      <form action="https://team12-backend-api.duckdns.org/login" method="POST" class="auth-form">
+      <form id="login-form" action="/login" method="POST" class="auth-form">
         <div class="form-group">
           <label for="username">Username</label>
           <input type="text" id="username" name="username" placeholder="Enter your username"
@@ -80,7 +80,7 @@
       </p>
       <p class="auth-switch">
         Don't have an account?
-        <a href="https://team12-backend-api.duckdns.org/register">Create one</a>
+        <a class="js-register-link" href="/register">Create one</a>
       </p>
     </section>
 
@@ -90,6 +90,25 @@
     <span>&copy; 2026 Team 12 &middot; Good Driver Incentive Program</span>
     <a href="https://main.d13wzj1s6istn6.amplifyapp.com/about.html">About</a>
   </footer>
+
+  <script>
+    // Amplify is static hosting and can't run Flask, so when this page is served
+    // from Amplify the login form and register links have to reach the backend
+    // cross-origin. Locally, Flask serves this page itself, so relative URLs
+    // (/login, /register) work directly.
+    (function () {
+      if (window.location.hostname !== 'main.d13wzj1s6istn6.amplifyapp.com') return;
+
+      const apiOrigin = 'https://team12-backend-api.duckdns.org';
+
+      const form = document.getElementById('login-form');
+      if (form) form.action = apiOrigin + '/login';
+
+      document.querySelectorAll('.js-register-link').forEach(function (a) {
+        a.href = apiOrigin + '/register';
+      });
+    })();
+  </script>
 
 </body>
 </html>
