@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/style.css?v=28">
+  <link rel="stylesheet" href="/style.css?v=34">
 </head>
 <body class="app-body">
 
@@ -22,7 +22,7 @@
     <section class="page-heading">
       <div>
         <h1>Drivers</h1>
-        <p>Every driver account. Use <strong>View as driver</strong> to see and use the site from that driver's perspective.</p>
+        <p>Every driver account. Open <strong>Manage</strong> to see a driver's sponsor programs or drop them from one, or use <strong>View as driver</strong> to see the site as they do.</p>
       </div>
       <a href="/admin/accounts/new" class="button-link button-inline">{{ icon('user-plus', 18) }} Create user</a>
     </section>
@@ -67,7 +67,7 @@
                     <span class="app-icon avatar-initials {{ 'is-muted' if driver.account_locked else 'is-approved' }}" aria-hidden="true">
                       {{ ((driver.first_name or '?')[0] ~ (driver.last_name or '')[:1]) | upper }}
                     </span>
-                    <span><strong>{{ driver.first_name }} {{ driver.last_name }}</strong><small>@{{ driver.username }}</small></span>
+                    <span><a href="/admin/drivers/{{ driver.driver_id }}" class="person-link"><strong>{{ driver.first_name }} {{ driver.last_name }}</strong></a><small>@{{ driver.username }}</small></span>
                   </span>
                 </td>
                 <td data-label="Sponsor">
@@ -92,6 +92,8 @@
                 </td>
                 <td class="action-cell">
                   <div class="row-actions row-actions-inline">
+                    <a href="/admin/drivers/{{ driver.driver_id }}" class="link-button link-primary"
+                       aria-label="Manage {{ driver.first_name }} {{ driver.last_name }}">{{ icon('building', 16) }} Manage</a>
                     {% if not driver.account_locked %}
                       <form action="/admin/drivers/{{ driver.driver_id }}/assume" method="POST">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -349,8 +349,13 @@ def get_drivers():
         conn = get_db_connection()
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT d.driver_id, d.user_id, d.first_name, d.last_name, d.points, d.application_status,
-                       u.username, (u.account_locked OR u.login_locked) AS account_locked, s.sponsor_name
+                SELECT
+                    d.driver_id, d.user_id, d.first_name, d.last_name,
+                    u.username, (u.account_locked OR u.login_locked) AS account_locked, d.application_status,
+                    COUNT(DISTINCT ds.driver_sponsor_id) AS sponsor_count,
+                    COALESCE(SUM(ds.points), 0)          AS total_points,
+                    MIN(s.sponsor_name)                  AS sponsor_name,
+                    GROUP_CONCAT(s.sponsor_name SEPARATOR ', ') AS all_sponsor_names
                 FROM DriverUser d
                 JOIN UserAccount u ON d.user_id = u.user_id
                 LEFT JOIN DriverSponsor ds ON ds.driver_id = d.driver_id AND ds.status = 'Active'
@@ -365,6 +370,97 @@ def get_drivers():
         if conn and conn.open:
             conn.close()
     return drivers
+
+
+# Keeps the drop alert within DriverNotification.message (VARCHAR(255)) for normal sponsor
+# names; with an unusually long name the end of the reason is cut off
+MAX_DROP_REASON_LENGTH = 100
+
+
+# Admin driver page: one driver's account plus every sponsor program they've been in.
+# Returns None if there's no such driver.
+def get_admin_driver(driver_id):
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT d.driver_id, d.user_id, d.first_name, d.last_name, d.application_status,
+                       u.username, u.email, (u.account_locked OR u.login_locked) AS account_locked
+                FROM DriverUser d
+                JOIN UserAccount u ON d.user_id = u.user_id
+                WHERE d.driver_id = %s
+            """, (driver_id,))
+            driver = cur.fetchone()
+            if not driver:
+                return None
+            cur.execute("""
+                SELECT ds.sponsor_id, s.sponsor_name, ds.points, ds.status, ds.joined_at
+                FROM DriverSponsor ds
+                JOIN Sponsor s ON ds.sponsor_id = s.sponsor_id
+                WHERE ds.driver_id = %s
+                ORDER BY ds.status = 'Active' DESC, s.sponsor_name
+            """, (driver_id,))
+            driver['sponsorships'] = cur.fetchall()
+            return driver
+    finally:
+        conn.close()
+
+
+def drop_message(sponsor_name, points, reason):
+    message = (f'An administrator dropped you from {sponsor_name}. You can no longer use their '
+               f'catalog, but your {points:,} points with them are kept.')
+    return message + (f' Reason: {reason}' if reason else '')
+
+
+# Admin Drop Driver: ends one driver's membership in one sponsor's program (status 'Inactive',
+# the same as a sponsor dropping them) and sends the driver a required alert in the same
+# transaction. The account, balance, and point history are kept. If it was their last active
+# sponsor, the driver's overall status becomes 'Dropped'. Returns the sponsor's name, or None if
+# the driver was never in that program.
+def admin_drop_driver(driver_id, sponsor_id, reason):
+    from routes.alerts import add_required_alert
+
+    reason = ' '.join(reason.split())
+    if len(reason) > MAX_DROP_REASON_LENGTH:
+        raise AdminError(f'The reason must be {MAX_DROP_REASON_LENGTH} characters or fewer.')
+
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            # Lock the membership so two admins (or an admin and the sponsor) can't drop it twice
+            cur.execute("""
+                SELECT ds.driver_sponsor_id, ds.status, ds.points, s.sponsor_name
+                FROM DriverSponsor ds
+                JOIN Sponsor s ON ds.sponsor_id = s.sponsor_id
+                WHERE ds.driver_id = %s AND ds.sponsor_id = %s
+                FOR UPDATE
+            """, (driver_id, sponsor_id))
+            membership = cur.fetchone()
+            if not membership:
+                return None
+            if membership['status'] != 'Active':
+                raise AdminError(f"This driver isn't active with {membership['sponsor_name']}, "
+                                 'so there is nothing to drop.')
+
+            cur.execute("UPDATE DriverSponsor SET status = 'Inactive' WHERE driver_sponsor_id = %s",
+                        (membership['driver_sponsor_id'],))
+            cur.execute("""
+                SELECT 1 FROM DriverSponsor WHERE driver_id = %s AND status = 'Active' LIMIT 1
+            """, (driver_id,))
+            if not cur.fetchone():
+                cur.execute("""
+                    UPDATE DriverUser SET application_status = 'Dropped'
+                    WHERE driver_id = %s AND application_status = 'Approved'
+                """, (driver_id,))
+            add_required_alert(cur, driver_id, 'status',
+                               drop_message(membership['sponsor_name'], membership['points'], reason))
+        conn.commit()
+        return membership['sponsor_name']
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 # Admin dashboard summary: a few system-wide counts. Read-only; returns None if the
@@ -518,6 +614,39 @@ def admin_drivers():
     return render_template('admin_drivers.html', drivers=get_drivers(),
                            locked=request.args.get('locked') == '1',
                            password_reset=request.args.get('password_reset') == '1')
+
+
+def render_admin_driver(driver, **extra):
+    return render_template('admin_driver.html', driver=driver, max_reason=MAX_DROP_REASON_LENGTH, **extra)
+
+
+@admin_bp.route('/admin/drivers/<int:driver_id>')
+@login_required
+def admin_driver(driver_id):
+    require_admin()
+    driver = get_admin_driver(driver_id)
+    if not driver:
+        abort(404)
+    return render_admin_driver(driver, dropped=request.args.get('dropped', type=int))
+
+
+@admin_bp.route('/admin/drivers/<int:driver_id>/sponsors/<int:sponsor_id>/drop', methods=['POST'])
+@login_required
+def admin_drop_driver_from_sponsor(driver_id, sponsor_id):
+    require_admin()
+    check_csrf()
+    reason = request.form.get('reason', '')
+    try:
+        sponsor_name = admin_drop_driver(driver_id, sponsor_id, reason)
+    except AdminError as exc:
+        driver = get_admin_driver(driver_id)
+        if not driver:
+            abort(404)
+        return render_admin_driver(driver, drop_error=str(exc), drop_sponsor_id=sponsor_id,
+                                   drop_reason=reason), 400
+    if not sponsor_name:
+        abort(404)
+    return redirect(f'/admin/drivers/{driver_id}?dropped={sponsor_id}')
 
 
 @admin_bp.route('/admin/drivers/<int:driver_id>/assume', methods=['POST'])

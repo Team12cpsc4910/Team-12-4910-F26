@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/style.css?v=33">
+  <link rel="stylesheet" href="/style.css?v=34">
 </head>
 <body class="app-body">
 
@@ -45,9 +45,9 @@
           <ul class="alert-list">
             {% for alert in alerts %}
             <li class="{{ 'is-new' if not alert.is_read }}">
-              {% set points_down = alert.type == 'points' and ' removed ' in alert.message %}
-              <span class="app-icon {{ 'is-rejected' if points_down else 'is-approved' }}" aria-hidden="true">
-                {{ icon({'order': 'package', 'points': 'coins'}.get(alert.type, 'bell'), 18) }}
+              {% set bad_news = (alert.type == 'points' and ' removed ' in alert.message) or alert.type == 'status' %}
+              <span class="app-icon {{ 'is-rejected' if bad_news else 'is-approved' }}" aria-hidden="true">
+                {{ icon({'order': 'package', 'points': 'coins', 'status': 'building'}.get(alert.type, 'bell'), 18) }}
               </span>
               <div class="app-info">
                 {% if alert.link %}
@@ -81,6 +81,18 @@
               <span>
                 <strong>{{ label }}</strong>
                 <small>{{ description }}</small>
+              </span>
+            </label>
+            {% endfor %}
+            {% for alert_type, (label, description) in required_alerts.items() %}
+            <label class="switch-row is-required">
+              <span class="switch">
+                <input type="checkbox" checked disabled aria-describedby="required-{{ alert_type }}">
+                <span class="switch-track switch-track-on" aria-hidden="true"></span>
+              </span>
+              <span>
+                <strong>{{ label }} <span class="required-pill">Required</span></strong>
+                <small id="required-{{ alert_type }}">{{ description }}</small>
               </span>
             </label>
             {% endfor %}

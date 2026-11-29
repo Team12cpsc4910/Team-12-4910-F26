@@ -19,6 +19,27 @@ ALERT_SETTINGS = {
     'point_alerts': ('points', 'Point changes', 'Get an alert when your sponsor adds or removes points.'),
 }
 
+# Alerts every driver gets and can't turn off: alert type -> (label, description)
+REQUIRED_ALERTS = {
+    'status': ('Program status', 'Sent when an administrator drops you from a sponsor. '
+                                 "This alert is required and can't be turned off."),
+}
+
+
+def add_required_alert(cur, driver_id, alert_type, message):
+    """Record a required alert (a key of REQUIRED_ALERTS), ignoring the driver's settings.
+
+    Takes the caller's cursor so the alert is saved in the same transaction as the change
+    it reports: if the alert can't be saved, the change is rolled back too, so a driver is
+    never changed without being told.
+    """
+    if alert_type not in REQUIRED_ALERTS:
+        raise ValueError(f'Unknown required alert type: {alert_type}')
+    cur.execute("""
+        INSERT INTO DriverNotification (driver_id, type, message)
+        VALUES (%s, %s, %s)
+    """, (driver_id, alert_type, message[:MAX_ALERT_LENGTH]))
+
 
 def add_alert(setting, message, *, user_id=None, driver_id=None, unique=False):
     """Record an alert for one driver, unless they turned that kind of alert off.
@@ -126,6 +147,14 @@ def order_link(alert):
     return '/dashboard#orders' if SEVERAL_ORDERS.match(message) else None
 
 
+def alert_link(alert):
+    """Where an alert should link, or None. A program status change links to Applications,
+    where the driver can see their programs and apply again."""
+    if alert['type'] == 'status':
+        return '/applications'
+    return order_link(alert)
+
+
 def add_point_alert(driver_id, message):
     """Alert for points a sponsor added or removed."""
     return add_alert('point_alerts', message, driver_id=driver_id)
@@ -179,7 +208,7 @@ def driver_alerts():
                 """, (settings['driver_id'], RECENT_ALERT_LIMIT))
                 alerts = cur.fetchall()
                 for alert in alerts:
-                    alert['link'] = order_link(alert)
+                    alert['link'] = alert_link(alert)
                 if any(not alert['is_read'] for alert in alerts):
                     cur.execute('UPDATE DriverNotification SET is_read = TRUE WHERE driver_id = %s AND is_read = FALSE',
                                 (settings['driver_id'],))
@@ -189,7 +218,8 @@ def driver_alerts():
     # The page still shows which alerts were new on this visit
     g.unread_alerts = 0
     return render_template('driver_alerts.html', settings=settings, alerts=alerts,
-                           alert_settings=ALERT_SETTINGS, saved=request.args.get('saved') == '1')
+                           alert_settings=ALERT_SETTINGS, required_alerts=REQUIRED_ALERTS,
+                           saved=request.args.get('saved') == '1')
 
 
 @alerts_bp.post('/alerts/settings')

@@ -64,8 +64,14 @@ def get_sponsor_driver(username, driver_id):
             if not sponsor_id:
                 return None, []
             cur.execute("""
-                SELECT d.driver_id, d.first_name, d.last_name, d.points, d.application_status,
-                       u.username, u.email, (u.account_locked OR u.login_locked) AS account_locked, s.sponsor_name
+                SELECT d.driver_id, d.first_name, d.last_name, ds.points,
+                       CASE ds.status
+                           WHEN 'Active'   THEN 'Approved'
+                           WHEN 'Inactive' THEN 'Dropped'
+                           ELSE ds.status
+                       END AS application_status,
+                       u.username, u.email, (u.account_locked OR u.login_locked) AS account_locked,
+                       s.sponsor_name, ds.driver_sponsor_id
                 FROM DriverUser d
                 JOIN UserAccount u ON d.user_id = u.user_id
                 JOIN DriverSponsor ds ON ds.driver_id = d.driver_id

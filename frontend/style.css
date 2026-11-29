@@ -4904,3 +4904,94 @@ button.alert-save {
 .alert-link:hover strong {
   color: #00e676;
 }
+
+/* Admin driver page: each active sponsor program has its own drop form under it */
+.membership-list li {
+  flex-wrap: wrap;
+}
+
+.drop-form {
+  flex-basis: 100%;
+  display: flex;
+  gap: 10px;
+  margin: 0 0 0 56px;
+}
+
+.drop-form input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.95em;
+}
+
+.drop-form input[type="text"]::placeholder {
+  color: #64748b;
+}
+
+.drop-form input[type="text"]:focus {
+  outline: none;
+  border-color: #00e676;
+  box-shadow: 0 0 12px rgba(0, 230, 118, 0.3);
+}
+
+.drop-form button {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 10px 16px;
+}
+
+@media (max-width: 600px) {
+  .drop-form {
+    flex-direction: column;
+    margin-left: 0;
+  }
+}
+
+.action-stack form {
+  margin: 0;
+}
+
+/* Alerts a driver can't turn off: the switch shows on but can't be changed */
+.switch-row.is-required {
+  cursor: default;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.switch-row.is-required .switch input {
+  cursor: not-allowed;
+}
+
+.switch-row.is-required .switch-track {
+  opacity: 0.7;
+}
+
+.required-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.15);
+  color: #cbd5e1;
+  font-size: 0.72em;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.person-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.person-link:hover strong,
+.person-link:focus-visible strong {
+  color: #00e676;
+  text-decoration: underline;
+}
