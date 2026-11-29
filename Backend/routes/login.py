@@ -3,11 +3,15 @@ import io
 
 from flask import Blueprint, request, render_template, session, redirect, g, Response
 from markupsafe import escape
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash import secrets
 from database import get_db_connection
 from security import login_required, check_csrf
 from routes.rewards import get_sponsor_catalog, require_role, CatalogValidationError
 from routes.admin import change_own_password, AdminError, csv_safe, get_admin_overview
+
+DUMMY_PASSWORD_HASH = generate_password_hash(
+    secrets.token_urlsafe(32)
+)
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -146,7 +150,7 @@ def sponsor_point_report_csv():
 
 @auth_bp.route('/dashboard')
 def dashboard():
-    if 'username' not in session:
+    if g.user is None:
         return redirect('/')
 
     current_user = session['username']
@@ -307,7 +311,7 @@ def dashboard():
 
 @auth_bp.route('/profile', methods=['GET', 'POST'])
 def profile():
-    if 'username' not in session:
+    if g.user is None:
         return redirect('/')
 
     current_user = session['username']
