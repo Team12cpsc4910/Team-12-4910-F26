@@ -93,21 +93,31 @@
         return response.json();
       })
       .then(data => {
-        for (const key of ['product_name', 'product_description', 'team_number',
-                           'version_number', 'release_date']) {
-          if (data[key] !== undefined && data[key] !== null) {
-            document.getElementById(key).textContent = String(data[key]);
-          }
-        }
-        if (!data.available) {
-          document.getElementById('about-status').textContent =
-            'Current sprint information is unavailable.';
-        }
-      })
-      .catch(() => {
-        document.getElementById('about-status').textContent =
-          'Live About details are unavailable; showing basic project information.';
-      });
+  for (const key of ['product_name', 'product_description', 'team_number',
+                     'version_number', 'release_date']) {
+    if (data[key] !== undefined && data[key] !== null) {
+      
+      let displayValue = String(data[key]);
+
+      if (key === 'release_date') {
+        // date formatting
+        const d = new Date(data[key]);
+        const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+        const day = String(d.getUTCDate()).padStart(2, '0');
+        const year = d.getUTCFullYear();
+        
+        displayValue = `${month}/${day}/${year}`; 
+      }
+      
+      document.getElementById(key).textContent = displayValue;
+    }
+  }
+  
+  if (!data.available) {
+    document.getElementById('about-status').textContent =
+      'Current sprint information is unavailable.';
+  }
+})
   </script>
 </body>
 </html>
