@@ -5,6 +5,7 @@ from flask import Blueprint, request, render_template, session, redirect, g, Res
 from markupsafe import escape
 from werkzeug.security import check_password_hash
 from database import get_db_connection
+from db_procs import call_proc
 from security import login_required, check_csrf
 from routes.rewards import get_sponsor_catalog, require_role, CatalogValidationError
 from routes.admin import change_own_password, AdminError, csv_safe, get_admin_overview
@@ -26,7 +27,17 @@ def login_page_with_error(message, username=''):
                             f'name="username" value="{escape(username[:50])}"', 1)
     return page
 
+def record_login(user_id, status='Success'):
+    if user_id is None:
+        # LoginAttemptLog.user_id is NOT NULL + FK to UserAccount, so unknown
+        # usernames have no row to reference and cannot be logged.
+        return
+    try:
+        call_proc('CreateLoginLog', user_id, status)
+    except Exception as e:
+        print(f"Login log error: {e}")
 
+@auth_bp.route('/login', methods=['POST'])
 @auth_bp.route('/login', methods=['POST'])
 def login():
     username = (request.form.get('username') or '').strip()
@@ -65,9 +76,12 @@ def login():
     finally:
         conn.close()
 
-    if user and check_password_hash(user['password_hash'], password):
+    password_ok = bool(user) and check_password_hash(user['password_hash'], password)
+
+    if password_ok:
         # Checked after the password so a wrong guess can't reveal which accounts are deactivated
         if user['account_locked']:
+            record_login(user['user_id'], 'Locked')
             return login_page_with_error('This account has been deactivated or locked. '
                                          'Please contact your sponsor or an administrator.', username)
 
@@ -92,8 +106,12 @@ def login():
             finally:
                 conn2.close()
 
+        record_login(user['user_id'], 'Success')
         return redirect('/dashboard')
 
+    # Known account, wrong password — record the failed attempt.
+    if user:
+        record_login(user['user_id'], 'Failure')
     return login_page_with_error('Invalid username or password. Please try again.', username)
 
 
