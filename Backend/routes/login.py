@@ -9,6 +9,7 @@ from db_procs import call_proc
 from security import login_required, check_csrf
 from routes.rewards import get_sponsor_catalog, require_role, CatalogValidationError
 from routes.admin import change_own_password, AdminError, csv_safe, get_admin_overview
+from pymysql.cursors import DictCursor
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -37,7 +38,6 @@ def record_login(user_id, status='Success'):
     except Exception as e:
         print(f"Login log error: {e}")
 
-@auth_bp.route('/login', methods=['POST'])
 @auth_bp.route('/login', methods=['POST'])
 def login():
     username = (request.form.get('username') or '').strip()
@@ -114,13 +114,12 @@ def login():
         record_login(user['user_id'], 'Failure')
     return login_page_with_error('Invalid username or password. Please try again.', username)
 
-
 def get_sponsor_point_report(username):
     report = []
     conn = None
     try:
         conn = get_db_connection()
-        with conn.cursor() as cur:
+        with conn.cursor(DictCursor) as cur:
             cur.execute("""
                 SELECT su.sponsor_id
                 FROM SponsorUser su
@@ -133,16 +132,21 @@ def get_sponsor_point_report(username):
                 cur.execute("""
                     SELECT d.first_name,
                            d.last_name,
-                           p.datetime,
+                           p.`datetime`,
                            p.points_change,
                            p.reason,
-                           COALESCE(CONCAT(su.first_name, ' ', su.last_name), 'Unknown') AS changed_by
+                           COALESCE(
+                               NULLIF(TRIM(CONCAT_WS(' ', su.first_name, su.last_name)), ''),
+                               'Unknown'
+                           ) AS changed_by
                     FROM PointChangeLog p
-                    JOIN DriverUser d ON p.driver_id = d.driver_id
-                    JOIN DriverSponsor ds ON ds.driver_id = p.driver_id
-                    LEFT JOIN SponsorUser su ON p.sponsor_user_id = su.sponsor_user_id
+                    JOIN DriverSponsor ds ON ds.driver_sponsor_id = p.driver_sponsor_id
+                    JOIN DriverUser    d  ON d.driver_id          = ds.driver_id
+                    LEFT JOIN SponsorUser su
+                           ON p.sponsor_user_id = su.sponsor_user_id
+                          AND su.sponsor_id     = ds.sponsor_id
                     WHERE ds.sponsor_id = %s
-                    ORDER BY p.datetime DESC
+                    ORDER BY p.`datetime` DESC, p.point_log_id DESC
                 """, (sponsor['sponsor_id'],))
                 report = cur.fetchall()
     except Exception as e:

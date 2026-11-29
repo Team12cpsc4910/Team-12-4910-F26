@@ -3,6 +3,7 @@ from flask import Blueprint, render_template, request, session, redirect, abort
 
 from accounts import create_account, validate_name_and_email, AccountValidationError
 from database import get_db_connection
+from db_procs import call_proc
 from routes.applications import is_sponsor_session, find_sponsor_id
 from security import check_csrf
 
@@ -86,10 +87,11 @@ def get_sponsor_driver(username, driver_id):
                 SELECT p.datetime, p.points_change, p.reason,
                        COALESCE(CONCAT(su.first_name, ' ', su.last_name), 'Unknown') AS changed_by
                 FROM PointChangeLog p
+                JOIN DriverSponsor ds ON ds.driver_sponsor_id = p.driver_sponsor_id
                 LEFT JOIN SponsorUser su ON p.sponsor_user_id = su.sponsor_user_id
-                WHERE p.driver_id = %s
+                WHERE ds.driver_id = %s AND ds.sponsor_id = %s
                 ORDER BY p.datetime DESC, p.point_log_id DESC
-            """, (driver_id,))
+            """, (driver_id, sponsor_id))
             return driver, cur.fetchall()
     finally:
         conn.close()
@@ -177,48 +179,24 @@ def change_driver_points(username, driver_id, points, reason, *, deduct=False):
     try:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT su.sponsor_user_id, su.sponsor_id
+                SELECT su.sponsor_user_id
                 FROM SponsorUser su
                 JOIN UserAccount u ON su.user_id = u.user_id
                 WHERE u.username = %s
             """, (username,))
-            sponsor_user = cur.fetchone()
-            if not sponsor_user:
+            row = cur.fetchone()
+            if not row:
                 return False
-
-            # Locking the driver row keeps two point changes for the same driver from interleaving
-            cur.execute("""
-                SELECT driver_sponsor_id, points, status
-                FROM DriverSponsor
-                WHERE driver_id = %s AND sponsor_id = %s
-                FOR UPDATE
-            """, (driver_id, sponsor_user['sponsor_id']))
-            ds = cur.fetchone()
-            if not ds:
-                return False
-            if ds['status'] != 'Active':
-                raise PointsError(f"Points can only be {'deducted from' if deduct else 'added to'} active drivers.")
-            if ds['points'] + change < 0:
-                raise PointsError(f"This driver only has {ds['points']} points, so you can't deduct {points}.")
-
-            cur.execute("""
-                UPDATE DriverSponsor SET points = points + %s
-                WHERE driver_sponsor_id = %s
-            """, (change, ds['driver_sponsor_id']))
-
-            # The log_points_change trigger (if installed) logs a generic "Points added"/"Points removed"
-            # row with no reason or sponsor user. Fill those in on that row; otherwise write the log row here.
-            cur.execute("""
-                INSERT INTO PointChangeLog (driver_id, sponsor_user_id, points_change, reason)
-                VALUES (%s, %s, %s, %s)
-            """, (driver_id, sponsor_user['sponsor_user_id'], change, reason))
-        conn.commit()
-        return True
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         conn.close()
+
+    try:
+        result = call_proc('ChangeDriverPoints',
+                           row['sponsor_user_id'], driver_id, change, reason,
+                           out_count=1)
+        return bool(result['out'][0])
+    except ValueError as exc:
+        raise PointsError(str(exc)) from None
 
 
 def render_driver_profile(driver, history, **extra):
@@ -235,41 +213,24 @@ def drop_driver(username, driver_id):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            sponsor_id = find_sponsor_id(cur, username)
-            if not sponsor_id:
+            cur.execute("""
+                SELECT su.sponsor_user_id
+                FROM SponsorUser su
+                JOIN UserAccount u ON su.user_id = u.user_id
+                WHERE u.username = %s
+            """, (username,))
+            row = cur.fetchone()
+            if not row:
                 return False
-            cur.execute("""
-                SELECT status FROM DriverSponsor
-                WHERE driver_id = %s AND sponsor_id = %s
-                FOR UPDATE
-            """, (driver_id, sponsor_id))
-            ds = cur.fetchone()
-            if not ds:
-                return False
-            if ds['status'] != 'Active':
-                raise DropError('Only active drivers in your program can be dropped.')
-
-            cur.execute("""
-                UPDATE DriverSponsor SET status = 'Inactive'
-                WHERE driver_id = %s AND sponsor_id = %s
-            """, (driver_id, sponsor_id))
-
-            # Cache the drop on DriverUser only when this was the driver's last active program
-            cur.execute("""
-                SELECT 1 FROM DriverSponsor WHERE driver_id = %s AND status = 'Active' LIMIT 1
-            """, (driver_id,))
-            if not cur.fetchone():
-                cur.execute("""
-                    UPDATE DriverUser SET application_status = 'Dropped'
-                    WHERE driver_id = %s AND application_status = 'Approved'
-                """, (driver_id,))
-        conn.commit()
-        return True
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         conn.close()
+
+    try:
+        result = call_proc('DropDriverFromSponsor',
+                           row['sponsor_user_id'], driver_id, out_count=1)
+        return bool(result['out'][0])
+    except ValueError as exc:
+        raise DropError(str(exc)) from None
 
 
 # Edit Driver Info: a sponsor corrects a driver's name or email. Username, password, points, and
@@ -280,43 +241,26 @@ def update_driver_info(username, driver_id, values):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            sponsor_id = find_sponsor_id(cur, username)
-            if not sponsor_id:
-                return False
-            # Same drivers the profile page shows: this sponsor's approved or dropped drivers
             cur.execute("""
-                SELECT d.user_id
-                FROM DriverUser d
-                JOIN DriverSponsor ds ON ds.driver_id = d.driver_id
-                WHERE d.driver_id = %s AND ds.sponsor_id = %s
-                  AND ds.status IN ('Active', 'Inactive')
-                FOR UPDATE
-            """, (driver_id, sponsor_id))
-            driver = cur.fetchone()
-            if not driver:
+                SELECT su.sponsor_user_id
+                FROM SponsorUser su
+                JOIN UserAccount u ON su.user_id = u.user_id
+                WHERE u.username = %s
+            """, (username,))
+            row = cur.fetchone()
+            if not row:
                 return False
-
-            cur.execute('SELECT user_id FROM UserAccount WHERE LOWER(email) = LOWER(%s) AND user_id <> %s',
-                        (values['email'], driver['user_id']))
-            if cur.fetchone():
-                raise AccountValidationError('That email is already used by another account.')
-
-            cur.execute('UPDATE DriverUser SET first_name = %s, last_name = %s WHERE driver_id = %s',
-                        (values['first_name'], values['last_name'], driver_id))
-            cur.execute('UPDATE UserAccount SET email = %s WHERE user_id = %s',
-                        (values['email'], driver['user_id']))
-        conn.commit()
-        return True
-    except pymysql.IntegrityError as exc:
-        conn.rollback()
-        if exc.args[0] == 1062:
-            raise AccountValidationError('That email is already used by another account.') from None
-        raise
-    except Exception:
-        conn.rollback()
-        raise
     finally:
         conn.close()
+
+    try:
+        result = call_proc('UpdateDriverAccount',
+                           row['sponsor_user_id'], driver_id,
+                           values['first_name'], values['last_name'], values['email'],
+                           out_count=1)
+        return bool(result['out'][0])
+    except ValueError as exc:
+        raise AccountValidationError(str(exc)) from None
 
 
 @drivers_bp.route('/sponsor/drivers/<int:driver_id>')

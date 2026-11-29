@@ -5,11 +5,18 @@ import pymysql
 from database import get_db_connection
 
 
-def call_proc(name, *in_args, out_count=0):
+def call_proc(name, *in_args, out_count=0, conn=None):
     """Call a stored procedure. Returns {'out': [OUT values]}.
-    Raises ValueError on SIGNAL, pymysql.* on other DB errors.
+
+    If conn is passed, the proc runs in that connection's transaction and no
+    commit/rollback happens here — the caller owns the transaction boundary.
+    Otherwise a new connection is opened, committed on success, rolled back on
+    error, and closed.
     """
-    conn = get_db_connection()
+    own_conn = conn is None
+    if own_conn:
+        conn = get_db_connection()
+
     try:
         with conn.cursor() as cur:
             padded = tuple(in_args) + tuple(0 for _ in range(out_count))
@@ -24,15 +31,20 @@ def call_proc(name, *in_args, out_count=0):
                 row = cur.fetchone()
                 out_vals = list(row.values()) if row else [None] * out_count
 
-        conn.commit()
+        if own_conn:
+            conn.commit()
         return {'out': out_vals}
+
     except pymysql.err.OperationalError as exc:
-        conn.rollback()
+        if own_conn:
+            conn.rollback()
         if exc.args and exc.args[0] == 1644:
             raise ValueError(exc.args[1]) from None
         raise
     except Exception:
-        conn.rollback()
+        if own_conn:
+            conn.rollback()
         raise
     finally:
-        conn.close()
+        if own_conn:
+            conn.close()
