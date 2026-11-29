@@ -94,4 +94,31 @@ BEGIN
     VALUES (NEW.sponsor_id);
 END //
 
+
+-- ============================================================
+-- Point-change alert for automatic point awards
+-- The daily award (AwardPointsToGoodStandingDrivers) runs inside the database, so the
+-- website never sees it. Those rows have no sponsor user and a positive change; alert the
+-- driver if their point-change alert is on. Sponsor changes (sponsor_user_id set) are
+-- alerted by the website, and reward orders (negative) have their own order alert.
+-- ============================================================
+
+DROP TRIGGER IF EXISTS point_award_alert //
+CREATE TRIGGER point_award_alert
+AFTER INSERT ON PointChangeLog
+FOR EACH ROW
+BEGIN
+    IF NEW.sponsor_user_id IS NULL AND NEW.points_change > 0 THEN
+        INSERT INTO DriverNotification (driver_id, type, message)
+        SELECT ds.driver_id, 'points',
+               LEFT(CONCAT(s.sponsor_name, ' added ', FORMAT(NEW.points_change, 0),
+                           ' points: ', NEW.reason), 255)
+        FROM DriverSponsor ds
+        JOIN Sponsor s ON s.sponsor_id = ds.sponsor_id
+        JOIN DriverUser du ON du.driver_id = ds.driver_id
+        WHERE ds.driver_sponsor_id = NEW.driver_sponsor_id
+          AND du.point_alerts = TRUE;
+    END IF;
+END //
+
 DELIMITER ;

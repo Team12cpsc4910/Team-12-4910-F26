@@ -7,7 +7,8 @@ ALTER TABLE Team12_DB.DriverUser
     ADD COLUMN order_alerts BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- Per-driver setting: TRUE = the driver gets an alert when a sponsor adds or removes points
--- (story 21585, applied separately)
+-- (story 21585, applied separately). Automatic daily awards are alerted by the
+-- point_award_alert trigger in Triggers.sql.
 ALTER TABLE Team12_DB.DriverUser
     ADD COLUMN point_alerts BOOLEAN NOT NULL DEFAULT TRUE;
 
