@@ -33,16 +33,6 @@ def login_page_with_error(message, username=''):
                             f'name="username" value="{escape(username[:50])}"', 1)
     return page
 
-def record_login(user_id, status='Success'):
-    if user_id is None:
-        # LoginAttemptLog.user_id is NOT NULL + FK to UserAccount, so unknown
-        # usernames have no row to reference and cannot be logged.
-        return
-    try:
-        call_proc('CreateLoginLog', user_id, status)
-    except Exception as e:
-        print(f"Login log error: {e}")
-
 @auth_bp.route('/login', methods=['POST'])
 def login():
     username = (request.form.get('username') or '').strip()
@@ -135,7 +125,6 @@ def login():
             finally:
                 conn2.close()
 
-        record_login(user['user_id'], 'Success')
         return redirect('/dashboard')
 
     return login_page_with_error(
