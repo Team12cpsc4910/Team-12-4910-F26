@@ -90,19 +90,30 @@ def test_dashboard_requires_login(client):
     assert response.headers['Location'].endswith('/')
 
 
-# AT-03: The temporary driver test credentials still log in successfully.
-def test_driver_test_login_redirects_to_dashboard(client):
-    response = client.post(
-        '/login',
-        data={'username': 'driver', 'password': 'test'},
-        follow_redirects=False,
+# AT-03: Temporary credentials no longer bypass authentication.
+
+def test_driver_test_login_is_rejected(client, monkeypatch):
+
+    monkeypatch.setattr(
+        login_routes,
+        'get_db_connection',
+        lambda: FakeConnection()
     )
 
-    assert response.status_code == 302
-    assert response.headers['Location'].endswith('/dashboard')
+    response = client.post(
+        '/login',
+        data={
+            'username': 'driver',
+            'password': 'test'
+        }
+    )
+
+    assert response.status_code == 200
+
+    assert b'Invalid username or password' in response.data
 
     with client.session_transaction() as session:
-        assert session['username'] == 'driver'
+        assert 'user_id' not in session
 
 
 # AT-04: Bad credentials are rejected instead of creating a session.
