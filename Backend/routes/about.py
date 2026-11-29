@@ -42,7 +42,7 @@ def api_about():
             
         release_date = about['release_date']
         if isinstance(release_date, datetime):
-            release_date = release_date.strftime('%Y-%m-%d')
+            release_date = release_date.strftime('%m/%d/%Y') 
             
         return jsonify({
             "available": True,
