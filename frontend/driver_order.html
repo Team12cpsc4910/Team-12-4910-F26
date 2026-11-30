@@ -43,6 +43,14 @@
             </div>
         </section>
 
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+            <div class="flash {{ category }}"
+                 role="alert"
+                 style="padding: 12px; margin-bottom: 15px;">
+                {{ message }}
+            </div>
+        {% endfor %}
+        
         <div class="cart-layout">
 
             <div class="order-main">
@@ -159,6 +167,57 @@
                     <div><dt>Sponsor</dt><dd>{{ sponsor }}</dd></div>
                     <div class="summary-total"><dt>Points spent</dt><dd>{{ '{:,}'.format(order.points_spent) }} points</dd></div>
                 </dl>
+                {% if order.status == 'Requested' and replacement_products %}
+                    <form method="POST"
+                          action="/driver/orders/{{ order.redemption_id }}/update"
+                          onsubmit="return confirm('Confirm this change to your order?');">
+                
+                        <input type="hidden"
+                               name="csrf_token"
+                               value="{{ csrf_token() }}">
+                
+                        <label for="replacement">
+                            <strong>Change Product</strong>
+                        </label>
+                
+                        <select name="replacement"
+                                id="replacement"
+                                required
+                                style="width: 100%; margin: 10px 0; padding: 10px;">
+                
+                            <option value="">Select a replacement</option>
+                
+                            {% for product in replacement_products %}
+                                <option value="{{ product.product_id }}:{{ product.point_cost }}">
+                
+                                    {{ product.product_name }}
+                                    - {{ product.point_cost }} points
+                
+                                    {% set difference = product.point_cost - order.points_spent %}
+                
+                                    {% if difference > 0 %}
+                                        ({{ difference }} additional points)
+                                    {% elif difference < 0 %}
+                                        ({{ -difference }} points refunded)
+                                    {% else %}
+                                        (Same price)
+                                    {% endif %}
+                
+                                </option>
+                            {% endfor %}
+                
+                        </select>
+                
+                        <button type="submit"
+                                class="button-link"
+                                style="width: 100%; margin-bottom: 10px;">
+                            Update Order
+                        </button>
+                
+                    </form>
+                {% endif %}
+
+                
                 {% if order.status == 'Requested' %}
                     <form method="POST"
                           action="/driver/orders/{{ order.redemption_id }}/cancel"
