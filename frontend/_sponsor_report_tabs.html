@@ -1,0 +1,13 @@
+{#- Tabs shared by the sponsor report pages. Set `report_tab` ('points' or 'audit') before including. -#}
+{% from '_icons.html' import icon %}
+{% set tabs = [
+  ('points', '/sponsor/reports/points', 'Driver points', 'coins'),
+  ('audit', '/sponsor/reports/audit', 'Audit log', 'list'),
+] %}
+<nav class="tab-nav" aria-label="Report type">
+  {% for key, href, label, icon_name in tabs %}
+    <a href="{{ href }}" class="{{ 'active' if report_tab == key }}"{% if report_tab == key %} aria-current="page"{% endif %}>
+      {{ icon(icon_name, 16) }} {{ label }}
+    </a>
+  {% endfor %}
+</nav>

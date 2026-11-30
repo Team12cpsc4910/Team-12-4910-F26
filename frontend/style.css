@@ -5019,3 +5019,28 @@ button.alert-save {
   padding: 6px 12px;
   font-size: 0.85em;
 }
+
+/* Sponsor audit log report */
+.stat-card.stat-card-active {
+  border-color: rgba(0, 230, 118, 0.6);
+  box-shadow: 0 0 0 1px rgba(0, 230, 118, 0.25);
+}
+
+.audit-category {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.cell-stack {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cell-stack small {
+  color: #94a3b8;
+  font-size: 0.85em;
+}

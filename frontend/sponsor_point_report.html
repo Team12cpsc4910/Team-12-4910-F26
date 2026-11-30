@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/style.css?v=35">
+  <link rel="stylesheet" href="/style.css?v=36">
 </head>
 <body class="app-body">
 
@@ -24,9 +24,11 @@
     <section class="page-heading">
       <div>
         <h1>Reports</h1>
-        <p>Point activity for the drivers in your program.</p>
+        <p>Point activity and audit history for the drivers in your program.</p>
       </div>
     </section>
+
+    {% include '_sponsor_report_tabs.html' %}
 
     <!-- Filters -->
     <section class="panel" aria-labelledby="filter-title">
