@@ -122,7 +122,7 @@ def redeem_reward(user_id, product_id, request_key, reviewed_cost=None):
             # Match the product against the sponsor recorded for THIS driver,
             # never a sponsor ID supplied by the browser.
             cur.execute("""
-                SELECT product_id, product_name, point_cost, availability
+                SELECT product_id, product_name, point_cost, (COALESCE(availability, FALSE) AND api_available) AS availability
                 FROM ProductCatalog
                 WHERE product_id = %s AND sponsor_id = %s
                   AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
@@ -215,7 +215,8 @@ def driver_order(redemption_id):
                     WHERE r.redemption_id = %s
                       AND ds.status = 'Active'
                       AND p.product_id != r.product_id
-                      AND p.availability = TRUE
+                     AND p.availability = TRUE
+                     AND p.api_available = TRUE
                       AND p.catalog_enabled = TRUE
                       AND p.content_rating IN ('G', 'PG')
                       AND p.point_cost > 0
@@ -400,7 +401,7 @@ def update_redemption(redemption_id):
 
             cur.execute("""
                 SELECT product_id, product_name,
-                       point_cost, availability
+                       point_cost, (COALESCE(availability, FALSE) AND api_available) AS availability
                 FROM ProductCatalog
                 WHERE product_id = %s
                   AND sponsor_id = %s
@@ -603,7 +604,7 @@ def get_sponsor_catalog(user_id, *, search='', availability='', min_points='',
             
             query = """
                 SELECT product_id, product_name, point_cost, image_url,
-                       availability AS available, category, content_rating,
+                       availability AS available, api_available, category, content_rating,
                        auto_managed, catalog_enabled
                 FROM ProductCatalog WHERE sponsor_id = %s
             """
@@ -615,7 +616,7 @@ def get_sponsor_catalog(user_id, *, search='', availability='', min_points='',
                 params.extend([like_pattern(search)] * 2)
 
             if availability:
-                query += ' AND COALESCE(availability, FALSE) = %s'
+                query += ' AND (COALESCE(availability, FALSE) AND api_available) = %s'
                 params.append(availability == 'in_stock')
 
             if low is not None:
@@ -732,7 +733,7 @@ def driver_catalog():
                            point_cost,
                            image_url,
                            category,
-                           availability AS available
+                           (COALESCE(availability, FALSE) AND api_available) AS available
                     FROM ProductCatalog
                     WHERE sponsor_id = %s AND catalog_enabled = TRUE
                       AND content_rating IN ('G', 'PG')
@@ -833,7 +834,7 @@ def add_to_cart(product_id):
         with conn.cursor() as cur:
             # Only products from the driver's own sponsor's catalog
             cur.execute("""
-                SELECT product_name, availability AS available
+                SELECT product_name, (COALESCE(availability, FALSE) AND api_available) AS available
                 FROM ProductCatalog
                 WHERE product_id = %s AND sponsor_id = %s
                   AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
@@ -899,7 +900,7 @@ def driver_cart():
                            point_cost,
                            image_url,
                            category,
-                           availability AS available
+                           (COALESCE(availability, FALSE) AND api_available) AS available
                     FROM ProductCatalog
                     WHERE sponsor_id = %s AND product_id IN ({placeholders})
                       AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
@@ -976,7 +977,7 @@ def redeem_cart(user_id, product_ids, request_key, reviewed_total):
             # Only the driver's own sponsor's products; locked in ID order so two
             # checkouts can't deadlock each other
             cur.execute(f"""
-                SELECT product_id, product_name, point_cost, availability
+                SELECT product_id, product_name, point_cost, (COALESCE(availability, FALSE) AND api_available) AS availability
                 FROM ProductCatalog
                 WHERE sponsor_id = %s AND product_id IN ({placeholders})
                   AND catalog_enabled = TRUE
@@ -1035,7 +1036,7 @@ def driver_cart_checkout():
                            point_cost,
                            image_url,
                            category,
-                           availability AS available
+                           (COALESCE(availability, FALSE) AND api_available) AS available
                     FROM ProductCatalog
                     WHERE sponsor_id = %s AND product_id IN ({placeholders})
                       AND catalog_enabled = TRUE
@@ -1109,7 +1110,7 @@ def render_driver_reward(product_id, template):
                        point_cost,
                        image_url,
                        category,
-                       availability AS available
+                       (COALESCE(availability, FALSE) AND api_available) AS available
                 FROM ProductCatalog
                 WHERE product_id = %s AND sponsor_id = %s
                   AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
@@ -1468,7 +1469,7 @@ def refresh_catalog(sponsor_id, product_id=None):
                 if not game or game['point_cost'] is None:
                     cur.execute("""
                         UPDATE ProductCatalog
-                        SET availability = FALSE
+                        SET api_available = FALSE
                         WHERE product_id = %s
                           AND sponsor_id = %s
                           AND ggdeals_slug = %s
@@ -1482,7 +1483,8 @@ def refresh_catalog(sponsor_id, product_id=None):
                     cur.execute("""
                         UPDATE ProductCatalog
                         SET price_usd = %s,
-                            point_cost = %s
+                            point_cost = %s,
+                            api_available = TRUE
                         WHERE product_id = %s
                           AND sponsor_id = %s
                           AND ggdeals_slug = %s
@@ -1496,6 +1498,12 @@ def refresh_catalog(sponsor_id, product_id=None):
 
                 updated += cur.rowcount
 
+                reprice_sponsor_catalog(
+                    cur,
+                    sponsor_id,
+                    sponsor_point_value(cur, sponsor_id)
+                )
+            
             conn.commit()
 
             if product_id is not None:
