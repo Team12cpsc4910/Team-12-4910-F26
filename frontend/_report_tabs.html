@@ -1,10 +1,12 @@
 {#- Tabs shared by the admin report pages. Set `report_tab` before including:
-    'summary', 'details', 'points', or 'log'. -#}
+    'summary', 'details', 'points', or 'log'. On the sales pages, `sales_query` carries the
+    sponsor/driver/date filters between the summary and detailed views. -#}
 {% from '_icons.html' import icon %}
 {% set sponsor_qs = ('sponsor_id=' ~ selected_sponsor_id) if selected_sponsor_id else '' %}
+{% set sales_qs = sales_query if sales_query is defined and sales_query else sponsor_qs %}
 {% set tabs = [
-  ('summary', '/admin/reports' ~ ('?' ~ sponsor_qs if sponsor_qs else ''), 'Sales summary', 'chart'),
-  ('details', '/admin/reports?view=detailed' ~ ('&' ~ sponsor_qs if sponsor_qs else ''), 'Sales details', 'list'),
+  ('summary', '/admin/reports' ~ ('?' ~ sales_qs if sales_qs else ''), 'Sales summary', 'chart'),
+  ('details', '/admin/reports?view=detailed' ~ ('&' ~ sales_qs if sales_qs else ''), 'Sales details', 'list'),
   ('points', '/admin/reports/points', 'Driver points', 'coins'),
   ('log', '/admin/application-log', 'Application log', 'file'),
 ] %}

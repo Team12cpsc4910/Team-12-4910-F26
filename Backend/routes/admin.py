@@ -11,6 +11,9 @@ from routes.applications import get_sponsors
 from security import login_required, check_csrf
 from db_procs import call_proc
 from pymysql.cursors import DictCursor
+from urllib.parse import urlencode
+
+from report_utils import ReportFilterError, date_range_label, parse_date_range
 
 
 admin_bp = Blueprint('admin', __name__)
@@ -731,26 +734,44 @@ def admin_reset_password(user_id):
     return render_template('admin_reset_password.html', target=target, error=error), (400 if error else 200)
 
 
-def get_sales_by_sponsor():
+# Sales reports: a sale is a reward order that wasn't cancelled (cancelled orders are refunded).
+# Every report takes the same filters: sponsor, driver (within that sponsor), and a date range
+# on when the order was placed (start inclusive, end exclusive, as datetimes or None).
+SALE_FILTER = """
+    r.status <> 'Cancelled'
+    AND (%s IS NULL OR r.sponsor_id = %s)
+    AND (%s IS NULL OR r.driver_id = %s)
+    AND (%s IS NULL OR r.redeemed_at >= %s)
+    AND (%s IS NULL OR r.redeemed_at < %s)
+"""
+
+
+def sale_filter_params(sponsor_id, driver_id, start, end):
+    return (sponsor_id, sponsor_id, driver_id, driver_id, start, start, end, end)
+
+
+def get_sales_by_sponsor(sponsor_id=None, driver_id=None, start=None, end=None):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
+            # Every sponsor is listed (with zeros), unless one sponsor is chosen
             cur.execute("""
                 SELECT s.sponsor_id, s.sponsor_name,
                        COUNT(r.redemption_id) AS total_redemptions,
                        COALESCE(SUM(r.points_spent), 0) AS total_points,
                        COALESCE(SUM(r.points_spent), 0) * s.point_value AS total_sales
                 FROM Sponsor s
-                LEFT JOIN RewardRedemption r ON r.sponsor_id = s.sponsor_id
+                LEFT JOIN RewardRedemption r ON r.sponsor_id = s.sponsor_id AND """ + SALE_FILTER + """
+                WHERE %s IS NULL OR s.sponsor_id = %s
                 GROUP BY s.sponsor_id, s.sponsor_name, s.point_value
                 ORDER BY s.sponsor_name
-            """)
+            """, (*sale_filter_params(sponsor_id, driver_id, start, end), sponsor_id, sponsor_id))
             return cur.fetchall()
     finally:
         conn.close()
 
 
-def get_sales_by_driver(sponsor_id=None):
+def get_sales_by_driver(sponsor_id=None, driver_id=None, start=None, end=None):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
@@ -762,16 +783,16 @@ def get_sales_by_driver(sponsor_id=None):
                 FROM RewardRedemption r
                 JOIN DriverUser d ON r.driver_id = d.driver_id
                 JOIN Sponsor s ON r.sponsor_id = s.sponsor_id
-                WHERE %s IS NULL OR r.sponsor_id = %s
+                WHERE """ + SALE_FILTER + """
                 GROUP BY d.driver_id, d.first_name, d.last_name, s.sponsor_id, s.sponsor_name, s.point_value
                 ORDER BY s.sponsor_name, total_points DESC, d.last_name, d.first_name
-            """, (sponsor_id, sponsor_id))
+            """, sale_filter_params(sponsor_id, driver_id, start, end))
             return cur.fetchall()
     finally:
         conn.close()
 
 
-def get_sales_details(sponsor_id=None):
+def get_sales_details(sponsor_id=None, driver_id=None, start=None, end=None):
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
@@ -782,25 +803,79 @@ def get_sales_details(sponsor_id=None):
                 FROM RewardRedemption r
                 JOIN DriverUser d ON r.driver_id = d.driver_id
                 JOIN Sponsor s ON r.sponsor_id = s.sponsor_id
-                WHERE %s IS NULL OR r.sponsor_id = %s
+                WHERE """ + SALE_FILTER + """
                 ORDER BY r.redeemed_at DESC, r.redemption_id DESC
-            """, (sponsor_id, sponsor_id))
+            """, sale_filter_params(sponsor_id, driver_id, start, end))
             return cur.fetchall()
     finally:
         conn.close()
+
+
+def get_sponsor_driver_choices(sponsor_id):
+    """Drivers who are or were in one sponsor's program, for the sales report's driver filter."""
+    if not sponsor_id:
+        return []
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT d.driver_id, d.first_name, d.last_name, u.username
+                FROM DriverSponsor ds
+                JOIN DriverUser d ON d.driver_id = ds.driver_id
+                JOIN UserAccount u ON u.user_id = d.user_id
+                WHERE ds.sponsor_id = %s
+                ORDER BY d.last_name, d.first_name
+            """, (sponsor_id,))
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def sales_filters():
+    """Sponsor, driver, and date filters from the query string, checked. A driver can only be
+    chosen within a sponsor. Returns a dict; 'error' is set if a filter is invalid."""
+    sponsors = get_sponsors()
+    sponsor_id = request.args.get('sponsor_id', type=int)
+    driver_id = request.args.get('driver_id', type=int)
+    error = None
+    try:
+        start, end, dates = parse_date_range(request.args)
+    except ReportFilterError as exc:
+        start = end = None
+        dates = {key: (request.args.get(key) or '')[:10] for key in ('start', 'end')}
+        error = str(exc)
+    if sponsor_id and not any(s['sponsor_id'] == sponsor_id for s in sponsors):
+        error, sponsor_id = error or 'Choose a valid sponsor.', None
+    drivers = get_sponsor_driver_choices(sponsor_id)
+    if driver_id and not sponsor_id:
+        error, driver_id = error or 'Choose a sponsor before choosing a driver.', None
+    elif driver_id and not any(d['driver_id'] == driver_id for d in drivers):
+        error, driver_id = error or "Choose one of this sponsor's drivers.", None
+    query = {'sponsor_id': sponsor_id, 'driver_id': driver_id,
+             'start': dates['start'], 'end': dates['end']}
+    return {
+        'sponsors': sponsors, 'drivers': drivers, 'error': error,
+        'sponsor_id': sponsor_id, 'driver_id': driver_id, 'start': start, 'end': end, 'dates': dates,
+        'range_label': date_range_label(dates if not error else {}),
+        'filtered': any(query.values()),
+        'sales_query': urlencode({key: value for key, value in query.items() if value}),
+    }
 
 
 @admin_bp.route('/admin/reports')
 @login_required
 def admin_reports():
     require_admin()
-    sponsor_id = request.args.get('sponsor_id', type=int)
     detailed = request.args.get('view') == 'detailed'
-    return render_template('admin_reports.html', detailed=detailed,
-                           sponsor_sales=get_sales_by_sponsor(),
-                           driver_sales=None if detailed else get_sales_by_driver(sponsor_id),
-                           sales_details=get_sales_details(sponsor_id) if detailed else None,
-                           selected_sponsor_id=sponsor_id)
+    f = sales_filters()
+    args = (f['sponsor_id'], f['driver_id'], f['start'], f['end'])
+    ok = not f['error']
+    return render_template('admin_reports.html', detailed=detailed, filters=f,
+                           sponsor_sales=get_sales_by_sponsor(*args) if ok else [],
+                           driver_sales=get_sales_by_driver(*args) if ok and not detailed else [],
+                           sales_details=get_sales_details(*args) if ok and detailed else [],
+                           selected_sponsor_id=f['sponsor_id'],
+                           sales_query=f['sales_query']), (400 if f['error'] else 200)
 
 
 def get_point_report(driver_id=None, sponsor_id=None):
@@ -854,20 +929,25 @@ def admin_report_csv(report):
     sponsor_id = request.args.get('sponsor_id', type=int)
     driver_id = request.args.get('driver_id', type=int)
 
+    if report in ('sales-by-sponsor', 'sales-by-driver', 'sales-details'):
+        f = sales_filters()
+        if f['error']:
+            abort(400)
+        args = (f['sponsor_id'], f['driver_id'], f['start'], f['end'])
     if report == 'sales-by-sponsor':
         header = ['Sponsor', 'Redemptions', 'Points Spent', 'Sales']
         rows = [[r['sponsor_name'], r['total_redemptions'], r['total_points'], f"{r['total_sales']:.2f}"]
-                for r in get_sales_by_sponsor()]
+                for r in get_sales_by_sponsor(*args)]
     elif report == 'sales-by-driver':
         header = ['Driver', 'Sponsor', 'Redemptions', 'Points Spent', 'Sales']
         rows = [[f"{r['first_name']} {r['last_name']}", r['sponsor_name'], r['total_redemptions'],
                  r['total_points'], f"{r['total_sales']:.2f}"]
-                for r in get_sales_by_driver(sponsor_id)]
+                for r in get_sales_by_driver(*args)]
     elif report == 'sales-details':
         header = ['Date', 'Driver', 'Sponsor', 'Product', 'Points Spent', 'Sale', 'Status']
         rows = [[r['redeemed_at'], f"{r['first_name']} {r['last_name']}", r['sponsor_name'], r['product_name'],
                  r['points_spent'], f"{r['sale_amount']:.2f}", r['status']]
-                for r in get_sales_details(sponsor_id)]
+                for r in get_sales_details(*args)]
     elif report == 'points':
         header = ['Driver', 'Date', 'Change', 'Changed By', 'Reason', 'Sponsor']
         rows = [[f"{r['first_name']} {r['last_name']}", r['datetime'], r['points_change'],

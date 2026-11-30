@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/style.css?v=31">
+  <link rel="stylesheet" href="/style.css?v=36">
 </head>
 <body class="app-body">
 
@@ -15,26 +15,12 @@
 {% from '_icons.html' import icon %}
 
 {% set report_tab = 'details' if detailed else 'summary' %}
-{% set selected_name = (sponsor_sales | selectattr('sponsor_id', 'equalto', selected_sponsor_id) | map(attribute='sponsor_name') | first) if selected_sponsor_id else '' %}
-
-{% macro sponsor_filter() -%}
-  <form action="/admin/reports" method="get" class="filter-bar report-filter-bar">
-    {% if detailed %}<input type="hidden" name="view" value="detailed">{% endif %}
-    <label class="filter-field">
-      <span>Sponsor</span>
-      <select id="sponsor_id" name="sponsor_id">
-        <option value="">All sponsors</option>
-        {% for sponsor in sponsor_sales %}
-          <option value="{{ sponsor.sponsor_id }}" {% if sponsor.sponsor_id == selected_sponsor_id %}selected{% endif %}>{{ sponsor.sponsor_name }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <div class="filter-actions">
-      <button type="submit" class="button-small">Apply</button>
-      {% if selected_sponsor_id %}<a href="/admin/reports{{ '?view=detailed' if detailed }}" class="text-link">Clear</a>{% endif %}
-    </div>
-  </form>
-{%- endmacro %}
+{% set selected_sponsor = (filters.sponsors | selectattr('sponsor_id', 'equalto', filters.sponsor_id) | first) if filters.sponsor_id else none %}
+{% set selected_driver = (filters.drivers | selectattr('driver_id', 'equalto', filters.driver_id) | first) if filters.driver_id else none %}
+{% set scope = [selected_sponsor.sponsor_name if selected_sponsor else 'All sponsors',
+                (selected_driver.first_name ~ ' ' ~ selected_driver.last_name) if selected_driver else none,
+                filters.range_label] | reject('none') | join(' · ') %}
+{% set qs = ('?' ~ sales_query) if sales_query else '' %}
 
 <div class="page">
   <main>
@@ -48,21 +34,64 @@
 
     {% include '_report_tabs.html' %}
 
+    <!-- Filters shared by the summary and detailed views -->
+    <section class="panel" aria-labelledby="filter-title">
+      <h2 id="filter-title" class="visually-hidden">Sales filters</h2>
+      <form action="/admin/reports" method="get" class="filter-bar report-filter-bar" id="sales-filters">
+        {% if detailed %}<input type="hidden" name="view" value="detailed">{% endif %}
+        <label class="filter-field">
+          <span>Sponsor</span>
+          <select name="sponsor_id" data-resets-driver>
+            <option value="">All sponsors</option>
+            {% for sponsor in filters.sponsors %}
+              <option value="{{ sponsor.sponsor_id }}" {% if sponsor.sponsor_id == filters.sponsor_id %}selected{% endif %}>{{ sponsor.sponsor_name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="filter-field">
+          <span>Driver</span>
+          <select name="driver_id" {% if not filters.sponsor_id %}disabled{% endif %}>
+            <option value="">{{ 'All drivers' if filters.sponsor_id else 'Choose a sponsor first' }}</option>
+            {% for driver in filters.drivers %}
+              <option value="{{ driver.driver_id }}" {% if driver.driver_id == filters.driver_id %}selected{% endif %}>{{ driver.first_name }} {{ driver.last_name }} ({{ driver.username }})</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="filter-field">
+          <span>From</span>
+          <input type="date" name="start" value="{{ filters.dates.start }}">
+        </label>
+        <label class="filter-field">
+          <span>To</span>
+          <input type="date" name="end" value="{{ filters.dates.end }}">
+        </label>
+        <div class="filter-actions">
+          <button type="submit" class="button-small">Apply</button>
+          {% if filters.filtered or filters.error %}<a href="/admin/reports{{ '?view=detailed' if detailed }}" class="text-link">Clear</a>{% endif %}
+        </div>
+      </form>
+      {% if filters.error %}
+        <div class="notice notice-error notice-with-icon" role="alert">{{ icon('info', 18) }}<span>{{ filters.error }}</span></div>
+      {% endif %}
+    </section>
+
+    {% if not filters.error %}
+
     {% if not detailed %}
 
-      <!-- Totals across sponsors -->
-      <section class="stat-grid stat-grid-3" aria-label="Sales totals">
+      <!-- Totals for the current filters -->
+      <section class="stat-grid stat-grid-3 dash-section" aria-label="Sales totals">
         <div class="stat-card stat-card-primary">
           <span class="stat-icon">{{ icon('chart', 22) }}</span>
           <span class="stat-label">Total sales</span>
           <strong class="stat-value">${{ '{:,.2f}'.format(sponsor_sales | sum(attribute='total_sales')) }}</strong>
-          <span class="stat-link">Across {{ sponsor_sales | length }} sponsor{{ 's' if sponsor_sales | length != 1 }}</span>
+          <span class="stat-link">{{ scope }}</span>
         </div>
         <div class="stat-card">
           <span class="stat-icon">{{ icon('package', 22) }}</span>
           <span class="stat-label">Redemptions</span>
           <strong class="stat-value">{{ '{:,}'.format(sponsor_sales | sum(attribute='total_redemptions')) }}</strong>
-          <a href="/admin/reports?view=detailed" class="stat-link">See every sale {{ icon('arrow-right', 16) }}</a>
+          <a href="/admin/reports?view=detailed{{ ('&' ~ sales_query) if sales_query }}" class="stat-link">See every sale {{ icon('arrow-right', 16) }}</a>
         </div>
         <div class="stat-card">
           <span class="stat-icon">{{ icon('coins', 22) }}</span>
@@ -76,9 +105,9 @@
       <section class="panel dash-section" aria-labelledby="by-sponsor-title">
         <div class="panel-heading">
           <h2 id="by-sponsor-title">{{ icon('building', 20) }} Sales by sponsor</h2>
-          <a href="/admin/reports/download/sales-by-sponsor" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
+          <a href="/admin/reports/download/sales-by-sponsor{{ qs }}" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
         </div>
-        <p class="panel-intro">Total redemptions, points spent, and dollar sales for every sponsor.</p>
+        <p class="panel-intro">Redemptions, points spent, and dollar sales{{ ' for each sponsor' if not selected_sponsor }}. Cancelled orders aren't counted.</p>
         {% if sponsor_sales %}
           <div class="table-scroll">
             <table class="catalog-table report-table stack-table">
@@ -93,13 +122,17 @@
               <tbody>
                 {% for sponsor in sponsor_sales %}
                 <tr>
-                  <td data-label="Sponsor"><a href="/admin/reports?sponsor_id={{ sponsor.sponsor_id }}" class="table-link">{{ sponsor.sponsor_name }}</a></td>
+                  <td data-label="Sponsor">
+                    {% if selected_sponsor %}<strong>{{ sponsor.sponsor_name }}</strong>
+                    {% else %}<a href="/admin/reports?sponsor_id={{ sponsor.sponsor_id }}{% if filters.dates.start %}&amp;start={{ filters.dates.start }}{% endif %}{% if filters.dates.end %}&amp;end={{ filters.dates.end }}{% endif %}" class="table-link">{{ sponsor.sponsor_name }}</a>{% endif %}
+                  </td>
                   <td data-label="Redemptions" class="num">{{ '{:,}'.format(sponsor.total_redemptions) }}</td>
                   <td data-label="Points spent" class="num">{{ '{:,}'.format(sponsor.total_points) }}</td>
                   <td data-label="Sales" class="num"><strong>${{ '{:,.2f}'.format(sponsor.total_sales) }}</strong></td>
                 </tr>
                 {% endfor %}
               </tbody>
+              {% if sponsor_sales | length > 1 %}
               <tfoot>
                 <tr>
                   <td data-label="">Total</td>
@@ -108,6 +141,7 @@
                   <td data-label="Sales" class="num">${{ '{:,.2f}'.format(sponsor_sales | sum(attribute='total_sales')) }}</td>
                 </tr>
               </tfoot>
+              {% endif %}
             </table>
           </div>
         {% else %}
@@ -118,11 +152,10 @@
       <!-- By driver -->
       <section class="panel dash-section" aria-labelledby="by-driver-title">
         <div class="panel-heading">
-          <h2 id="by-driver-title">{{ icon('users', 20) }} Sales by driver{% if selected_name %} <span class="count-pill">{{ selected_name }}</span>{% endif %}</h2>
-          <a href="/admin/reports/download/sales-by-driver{% if selected_sponsor_id %}?sponsor_id={{ selected_sponsor_id }}{% endif %}" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
+          <h2 id="by-driver-title">{{ icon('users', 20) }} Sales by driver{% if selected_sponsor %} <span class="count-pill">{{ selected_sponsor.sponsor_name }}</span>{% endif %}</h2>
+          <a href="/admin/reports/download/sales-by-driver{{ qs }}" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
         </div>
         <p class="panel-intro">Each driver's redemptions with each sponsor, highest points spent first.</p>
-        {{ sponsor_filter() }}
         {% if driver_sales %}
           <div class="table-scroll">
             <table class="catalog-table report-table stack-table">
@@ -150,20 +183,19 @@
           </div>
           <p class="results-bar">{{ driver_sales | length }} row{{ 's' if driver_sales | length != 1 }}</p>
         {% else %}
-          <p class="empty-state">There are no driver sales{% if selected_sponsor_id %} for this sponsor{% endif %} yet.</p>
+          <p class="empty-state">No driver sales{{ ' for these filters' if filters.filtered else ' yet' }}.</p>
         {% endif %}
       </section>
 
     {% else %}
 
       <!-- Every sale -->
-      <section class="panel" aria-labelledby="details-title">
+      <section class="panel dash-section" aria-labelledby="details-title">
         <div class="panel-heading">
-          <h2 id="details-title">{{ icon('list', 20) }} Sales details{% if selected_name %} <span class="count-pill">{{ selected_name }}</span>{% endif %}</h2>
-          <a href="/admin/reports/download/sales-details{% if selected_sponsor_id %}?sponsor_id={{ selected_sponsor_id }}{% endif %}" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
+          <h2 id="details-title">{{ icon('list', 20) }} Sales details <span class="count-pill">{{ scope }}</span></h2>
+          <a href="/admin/reports/download/sales-details{{ qs }}" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
         </div>
-        <p class="panel-intro">Every reward redemption, newest first.</p>
-        {{ sponsor_filter() }}
+        <p class="panel-intro">Every reward sale, newest first. Cancelled orders aren't included.</p>
         {% if sales_details %}
           <div class="table-scroll">
             <table class="catalog-table report-table stack-table">
@@ -191,17 +223,41 @@
                 </tr>
                 {% endfor %}
               </tbody>
+              <tfoot>
+                <tr>
+                  <td data-label="">Total</td>
+                  <td></td><td></td><td></td>
+                  <td data-label="Points" class="num">{{ '{:,}'.format(sales_details | sum(attribute='points_spent')) }}</td>
+                  <td data-label="Sales" class="num">${{ '{:,.2f}'.format(sales_details | sum(attribute='sale_amount')) }}</td>
+                  <td></td>
+                </tr>
+              </tfoot>
             </table>
           </div>
           <p class="results-bar">{{ sales_details | length }} sale{{ 's' if sales_details | length != 1 }}</p>
         {% else %}
-          <p class="empty-state">There are no sales{% if selected_sponsor_id %} for this sponsor{% endif %} yet.</p>
+          <p class="empty-state">No sales{{ ' for these filters' if filters.filtered else ' yet' }}.</p>
         {% endif %}
       </section>
 
     {% endif %}
 
+    {% endif %}
+
   </main>
 </div>
+
+<script>
+  // Changing the sponsor clears the driver (drivers belong to one sponsor) and reloads the driver list
+  (function () {
+    const sponsor = document.querySelector('[data-resets-driver]');
+    if (!sponsor) return;
+    sponsor.addEventListener('change', function () {
+      const driver = sponsor.form.elements['driver_id'];
+      if (driver) driver.value = '';
+      sponsor.form.submit();
+    });
+  })();
+</script>
 </body>
 </html>
