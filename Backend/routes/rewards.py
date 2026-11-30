@@ -1105,9 +1105,57 @@ def render_driver_reward(product_id, template):
 
 GGDEALS_PRICES_URL = "https://api.gg.deals/v1/prices/by-slug/"
 
-POINTS_PER_USD = Decimal("100")
+# Dollar value of one point when a sponsor hasn't set one ($0.01, i.e. 100 points per $1)
+DEFAULT_POINT_VALUE = Decimal("0.01")
 
 MAX_REWARD_POINTS = CATALOG_MAX_POINTS
+
+
+def effective_point_value(value):
+    """A sponsor's dollar value per point, falling back to the default when unset or 0."""
+    try:
+        value = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return DEFAULT_POINT_VALUE
+    return value if value.is_finite() and value > 0 else DEFAULT_POINT_VALUE
+
+
+def sponsor_point_value(cur, sponsor_id):
+    cur.execute("SELECT point_value FROM Sponsor WHERE sponsor_id = %s", (sponsor_id,))
+    row = cur.fetchone()
+    return effective_point_value(row['point_value'] if row else None)
+
+
+def usd_to_points(amount, point_value=DEFAULT_POINT_VALUE):
+    """Whole points for a dollar price at the sponsor's point value, rounded half up."""
+    return int((amount / effective_point_value(point_value)).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def reprice_sponsor_catalog(cur, sponsor_id, point_value):
+    """Reprice every reward that has a dollar price (the GG.deals ones) at a new point value,
+    then re-apply the sponsor's catalog rules to automatically managed rewards, since a new
+    price can move a reward into or out of their points range. Rewards the sponsor priced by
+    hand (no dollar price) keep their points. Returns how many rewards were repriced."""
+    cur.execute("""
+        UPDATE ProductCatalog
+        SET point_cost = LEAST(%s, GREATEST(1, ROUND(price_usd / %s)))
+        WHERE sponsor_id = %s AND price_usd > 0
+    """, (MAX_REWARD_POINTS, effective_point_value(point_value), sponsor_id))
+    repriced = cur.rowcount
+
+    rules = get_catalog_rules(cur, sponsor_id)
+    cur.execute("""
+        UPDATE ProductCatalog
+        SET catalog_enabled = CASE
+            WHEN point_cost BETWEEN %s AND %s
+              AND FIND_IN_SET(category, %s) > 0
+              AND ((content_rating = 'G' AND %s)
+                   OR (content_rating = 'PG' AND %s))
+            THEN TRUE ELSE FALSE END
+        WHERE sponsor_id = %s AND auto_managed = TRUE
+    """, (rules['min_points'], rules['max_points'], rules['allowed_categories'],
+          bool(rules['allow_g']), bool(rules['allow_pg']), sponsor_id))
+    return repriced
 
 
 class GameLookupError(ValueError):
@@ -1180,10 +1228,10 @@ def ggdeals_slug(value):
     return slug
 
 
-def fetch_ggdeals_game(slug):
+def fetch_ggdeals_game(slug, point_value=DEFAULT_POINT_VALUE):
     """
     Retrieve game pricing from the GG.deals API.
-    Convert USD pricing into driver reward points.
+    Convert USD pricing into driver reward points at the sponsor's point value.
     """
 
     if not re.fullmatch(
@@ -1302,14 +1350,8 @@ def fetch_ggdeals_game(slug):
 
             if amount > 0:
 
-                # Convert dollars into points
-                computed = int(
-                    (
-                        amount * POINTS_PER_USD
-                    ).to_integral_value(
-                        rounding=ROUND_HALF_UP
-                    )
-                )
+                # Convert dollars into points at the sponsor's point value
+                computed = usd_to_points(amount, point_value)
 
                 if not 1 <= computed <= MAX_REWARD_POINTS:
                     raise GameLookupError(
@@ -1357,6 +1399,25 @@ def fetch_ggdeals_game(slug):
     }
 
 
+def current_sponsor_point_value():
+    """The logged-in sponsor user's company point value (403 if they have no company)."""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            sponsor_id = sponsor_id_for_user(cur, g.user["user_id"])
+            if sponsor_id is None:
+                abort(403)
+            return sponsor_point_value(cur, sponsor_id)
+    finally:
+        conn.close()
+
+
+def points_per_dollar(point_value):
+    """e.g. $0.01 per point -> "100", $0.03 -> "33.33" (for the exchange-rate label)."""
+    rate = Decimal(1) / effective_point_value(point_value)
+    return f'{rate:,.2f}'.rstrip('0').rstrip('.')
+
+
 # Sponsor game lookup page
 
 @rewards_bp.get("/sponsor/games")
@@ -1371,13 +1432,14 @@ def search_ggdeals_games():
 
     game = None
     error = None
+    point_value = current_sponsor_point_value()
 
     if term:
 
         try:
             slug = ggdeals_slug(term)
 
-            game = fetch_ggdeals_game(slug)
+            game = fetch_ggdeals_game(slug, point_value)
 
             if game is None:
                 error = (
@@ -1392,7 +1454,8 @@ def search_ggdeals_games():
         "sponsor_games.html",
         game=game,
         search=term,
-        error=error
+        error=error,
+        points_per_dollar=points_per_dollar(point_value)
     )
 
 
@@ -1422,7 +1485,8 @@ def add_ggdeals_reward():
         slug = ggdeals_slug(request.form.get('game_slug', ''))
     
         # Recheck current US retail price. GG.deals price data does NOT certify ratings.
-        game = fetch_ggdeals_game(slug)
+        point_value = current_sponsor_point_value()
+        game = fetch_ggdeals_game(slug, point_value)
     
         if not game:
             raise GameLookupError('The selected game could not be found on GG.deals.')
@@ -1441,7 +1505,7 @@ def add_ggdeals_reward():
 
     description = (
         f'GG.deals US retail price: ${game["price_usd"]:.2f} '
-        f'({checked_at}); 100 points per USD. '
+        f'({checked_at}); {points_per_dollar(point_value)} points per USD. '
         f'Sponsor fulfillment required.'
     )
 
@@ -1471,8 +1535,8 @@ def add_ggdeals_reward():
                 INSERT INTO ProductCatalog
                     (sponsor_id, product_name, description, point_cost,
                      availability, image_url, category, content_rating,
-                     auto_managed, catalog_enabled)
-                VALUES (%s, %s, %s, %s, TRUE, NULL, %s, %s, %s, %s)
+                     auto_managed, catalog_enabled, price_usd, ggdeals_slug)
+                VALUES (%s, %s, %s, %s, TRUE, NULL, %s, %s, %s, %s, %s, %s)
             """, (
                 sponsor_id,
                 game['name'],
@@ -1481,7 +1545,9 @@ def add_ggdeals_reward():
                 category,
                 rating,
                 auto_managed,
-                enabled
+                enabled,
+                game['price_usd'],
+                game['slug']
             ))
 
         conn.commit()

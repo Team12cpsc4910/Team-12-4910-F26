@@ -4995,3 +4995,27 @@ button.alert-save {
   color: #00e676;
   text-decoration: underline;
 }
+
+/* Text input with a fixed prefix, e.g. "$" before the point value */
+.input-prefix {
+  position: relative;
+}
+
+.input-prefix > span {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #94a3b8;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.form-group .input-prefix input {
+  padding-left: 32px;
+}
+
+.panel-heading .points-pill {
+  padding: 6px 12px;
+  font-size: 0.85em;
+}

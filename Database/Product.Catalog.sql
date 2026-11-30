@@ -10,6 +10,9 @@ CREATE TABLE Team12_DB.ProductCatalog (
   content_rating ENUM('Unrated', 'G', 'PG') NOT NULL DEFAULT 'Unrated',
   auto_managed BOOLEAN NOT NULL DEFAULT FALSE,
   catalog_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  -- GG.deals rewards: dollar price (repriced when the sponsor changes their point value) and GG.deals ID
+  price_usd DECIMAL(10,2) NULL,
+  ggdeals_slug VARCHAR(100) NULL,
 
   PRIMARY KEY (product_id),
   INDEX idx_catalog_category (sponsor_id, catalog_enabled, content_rating, category),

@@ -33,7 +33,7 @@
                 <h1>Find games</h1>
                 <p>Look up a game on GG.deals and add it as a reward priced from its current US retail price.</p>
             </div>
-            <span class="points-pill">{{ icon('coins', 18) }} $1 = 100 points</span>
+            <span class="points-pill">{{ icon('coins', 18) }} $1 = {{ points_per_dollar }} points</span>
         </section>
 
         {% for category, message in get_flashed_messages(with_categories=true) %}

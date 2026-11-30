@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="/style.css?v=26">
+  <link rel="stylesheet" href="/style.css?v=35">
 </head>
 <body class="app-body">
 
@@ -40,6 +40,10 @@
     {% if saved %}{{ notice('success', 'Company profile updated.') }}{% endif %}
     {% if added %}{{ notice('success', 'Sponsor user added. They can now log in with the username and password you set.') }}{% endif %}
     {% if deactivated %}{{ notice('success', 'Login deactivated. That user can no longer sign in.') }}{% endif %}
+    {% if repriced is not none %}
+      {{ notice('success', 'Point value saved: $' ~ '%.2f' | format(point_value) ~ ' per point. ' ~
+                ('{:,}'.format(repriced) ~ ' GG.deals reward' ~ ('' if repriced == 1 else 's') ~ ' repriced.' if repriced else 'No rewards needed repricing.')) }}
+    {% endif %}
 
     <div class="form-layout">
 
@@ -61,6 +65,36 @@
             </div>
             <div class="form-actions">
               <button type="submit">{{ icon('check', 18) }} Save changes</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- Point value -->
+        <section class="panel form-card" id="point-value" aria-labelledby="value-title">
+          <div class="panel-heading">
+            <h2 id="value-title">{{ icon('coins', 20) }} Point value</h2>
+            <span class="points-pill">$1 = {{ points_per_dollar }} points</span>
+          </div>
+          {% if point_error %}{{ notice('error', point_error) }}{% endif %}
+          <form action="/sponsor/company/point-value" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-group">
+              <label for="point_value">Dollar value of one point</label>
+              <div class="input-prefix">
+                <span aria-hidden="true">$</span>
+                <input type="text" id="point_value" name="point_value" inputmode="decimal" required
+                       pattern="\d{0,3}(\.\d{1,2})?" maxlength="7"
+                       value="{{ point_input if point_input is defined else '%.2f' | format(point_value) }}"
+                       aria-describedby="value-hint">
+              </div>
+              <p id="value-hint" class="field-hint">
+                From ${{ min_point_value }} to ${{ '%.2f' | format(max_point_value) }}. The default is $0.01 (100 points per $1).
+                Saving reprices the GG.deals rewards in your catalog from their dollar prices. Rewards you priced by hand
+                keep their points, and orders already placed aren't changed.
+              </p>
+            </div>
+            <div class="form-actions">
+              <button type="submit">{{ icon('check', 18) }} Save point value</button>
             </div>
           </form>
         </section>
@@ -115,7 +149,7 @@
       <aside class="panel form-aside" aria-labelledby="program-title">
         <h2 id="program-title">Program details</h2>
         <dl class="detail-list">
-          <div><dt>Point value</dt><dd>${{ '{:g}'.format(company.point_value | float) }} per point</dd></div>
+          <div><dt>Point value</dt><dd><a href="#point-value">${{ '%.2f' | format(point_value) }} per point</a></dd></div>
           <div><dt>Team logins</dt><dd>{{ users | length }}</dd></div>
         </dl>
         <ul class="link-list dash-section">
