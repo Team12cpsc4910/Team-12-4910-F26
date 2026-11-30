@@ -89,6 +89,12 @@ def login():
                     password
                 )
 
+                cur.execute("""
+                    INSERT INTO LoginAttemptLog
+                        (user_id, status, attempted_username)
+                    VALUES (NULL, %s, %s)
+                """, ('Failure', username[:255]))
+
         conn.commit()
 
     except Exception:
@@ -270,10 +276,12 @@ def dashboard():
                     if active:
                         cur.execute("""
                             SELECT product_id, product_name, description, point_cost,
-                                   availability AS available
+                                   (COALESCE(availability, FALSE) AND api_available) AS available
                             FROM ProductCatalog
                             WHERE sponsor_id = %s AND catalog_enabled = TRUE
                               AND content_rating IN ('G', 'PG')
+                              AND ggdeals_slug IS NOT NULL
+                              AND ggdeals_slug != ''
                             ORDER BY product_name
                         """, (active['sponsor_id'],))
                         catalog = cur.fetchall()
@@ -537,9 +545,10 @@ def login_history():
     try:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT u.username, l.status, l.datetime
+                SELECT COALESCE(u.username, l.attempted_username, 'Unknown') AS username,
+                       l.status, l.datetime
                 FROM LoginAttemptLog l
-                JOIN UserAccount u ON u.user_id = l.user_id
+                LEFT JOIN UserAccount u ON u.user_id = l.user_id
                 """
                 + where
                 + ' ORDER BY l.datetime ' + sort
