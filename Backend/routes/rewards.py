@@ -44,15 +44,32 @@ def charge_driver(cur, driver, product, request_key):
     """
     cost = product['point_cost']
 
+    point_value = sponsor_point_value(cur, driver['sponsor_id'])
+    
+    purchase_value = (Decimal(cost) * point_value).quantize(
+        Decimal('0.01'),
+        rounding=ROUND_HALF_UP
+    )
+
     # Save name/cost snapshots so a later product-price change does not
     # rewrite the history of what the driver spent.
     cur.execute("""
         INSERT INTO RewardRedemption
-            (driver_sponsor_id, driver_id, sponsor_id, product_id, product_name,
-             points_spent, request_key)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
-    """, (driver['driver_sponsor_id'], driver['driver_id'], driver['sponsor_id'],
-          product['product_id'], product['product_name'], cost, request_key))
+            (driver_sponsor_id, driver_id, sponsor_id, product_id,
+             product_name, points_spent, request_key,
+             point_value_at_purchase, purchase_value_usd)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+    """, (
+        driver['driver_sponsor_id'],
+        driver['driver_id'],
+        driver['sponsor_id'],
+        product['product_id'],
+        product['product_name'],
+        cost,
+        request_key,
+        point_value,
+        purchase_value
+    ))
     redemption_id = cur.lastrowid
 
     cur.execute("""
@@ -426,6 +443,13 @@ def update_redemption(redemption_id):
 
             new_cost = product['point_cost']
 
+            point_value = sponsor_point_value(cur, order['sponsor_id'])
+
+            purchase_value = (Decimal(new_cost) * point_value).quantize(
+                Decimal('0.01'),
+                rounding=ROUND_HALF_UP
+            )
+
             if not isinstance(new_cost, int) or new_cost <= 0:
                 raise RedemptionError(
                     'The replacement has an invalid price.'
@@ -470,13 +494,17 @@ def update_redemption(redemption_id):
                 UPDATE RewardRedemption
                 SET product_id = %s,
                     product_name = %s,
-                    points_spent = %s
+                    points_spent = %s,
+                    point_value_at_purchase = %s,
+                    purchase_value_usd = %s
                 WHERE redemption_id = %s
                   AND status = 'Requested'
             """, (
                 product['product_id'],
                 product['product_name'],
                 new_cost,
+                point_value,
+                purchase_value,
                 redemption_id
             ))
 
