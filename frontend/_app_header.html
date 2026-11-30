@@ -132,6 +132,19 @@
           </a>
           <a href="{{ '/admin/password' if role == 'Admin' else '/password' }}">{{ icon('lock', 18) }}Change Password</a>
           {% endif %}
+          {% if session.get('impersonator') %}
+                <form method="POST" action="/admin/stop-assuming">
+                    <input type="hidden"
+                           name="csrf_token"
+                           value="{{ csrf_token() }}">
+            
+                    <button type="submit" class="link-button">
+                        {{ icon('arrow-left', 18) }}
+                        Return to {{ session['impersonator']['user_type'] }}
+                    </button>
+                </form>
+            {% endif %}
+        
           <a href="/logout" class="user-menu-logout">{{ icon('logout', 18) }}Log Out</a>
         </div>
       </details>
