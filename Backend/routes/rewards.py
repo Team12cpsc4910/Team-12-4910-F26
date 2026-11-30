@@ -122,10 +122,13 @@ def redeem_reward(user_id, product_id, request_key, reviewed_cost=None):
             # Match the product against the sponsor recorded for THIS driver,
             # never a sponsor ID supplied by the browser.
             cur.execute("""
-                SELECT product_id, product_name, point_cost, availability
+                SELECT product_id, product_name, point_cost, (COALESCE(availability, FALSE) AND api_available) AS availability
                 FROM ProductCatalog
                 WHERE product_id = %s AND sponsor_id = %s
-                  AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
+                  AND catalog_enabled = TRUE
+                  AND content_rating IN ('G', 'PG')
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
                 FOR UPDATE
             """, (product_id, driver['sponsor_id']))
             product = cur.fetchone()
@@ -215,7 +218,10 @@ def driver_order(redemption_id):
                     WHERE r.redemption_id = %s
                       AND ds.status = 'Active'
                       AND p.product_id != r.product_id
-                      AND p.availability = TRUE
+                     AND p.availability = TRUE
+                     AND p.api_available = TRUE
+                     AND p.ggdeals_slug IS NOT NULL
+                     AND p.ggdeals_slug != ''
                       AND p.catalog_enabled = TRUE
                       AND p.content_rating IN ('G', 'PG')
                       AND p.point_cost > 0
@@ -400,12 +406,14 @@ def update_redemption(redemption_id):
 
             cur.execute("""
                 SELECT product_id, product_name,
-                       point_cost, availability
+                       point_cost, (COALESCE(availability, FALSE) AND api_available) AS availability
                 FROM ProductCatalog
                 WHERE product_id = %s
                   AND sponsor_id = %s
                   AND catalog_enabled = TRUE
                   AND content_rating IN ('G', 'PG')
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
                 FOR UPDATE
             """, (product_id, order['sponsor_id']))
 
@@ -597,10 +605,13 @@ def get_sponsor_catalog(user_id, *, search='', availability='', min_points='',
 
             if sponsor_id is None:
                 return []
-
+            
+            conn.rollback()
+            refresh_catalog(sponsor_id)
+            
             query = """
                 SELECT product_id, product_name, point_cost, image_url,
-                       availability AS available, category, content_rating,
+                       availability AS available, api_available, category, content_rating,
                        auto_managed, catalog_enabled
                 FROM ProductCatalog WHERE sponsor_id = %s
             """
@@ -612,7 +623,7 @@ def get_sponsor_catalog(user_id, *, search='', availability='', min_points='',
                 params.extend([like_pattern(search)] * 2)
 
             if availability:
-                query += ' AND COALESCE(availability, FALSE) = %s'
+                query += ' AND (COALESCE(availability, FALSE) AND api_available) = %s'
                 params.append(availability == 'in_stock')
 
             if low is not None:
@@ -708,6 +719,8 @@ def driver_catalog():
     categories = []
 
     if can_view_catalog(driver):
+        refresh_catalog(driver['sponsor_id'])
+    
         conn = get_db_connection()
         try:
             with conn.cursor() as cur:
@@ -715,6 +728,8 @@ def driver_catalog():
                     SELECT DISTINCT category FROM ProductCatalog
                     WHERE sponsor_id = %s AND catalog_enabled = TRUE
                       AND content_rating IN ('G', 'PG')
+                      AND ggdeals_slug IS NOT NULL
+                      AND ggdeals_slug != ''
                     ORDER BY category
                 """, (driver['sponsor_id'],))
 
@@ -727,10 +742,12 @@ def driver_catalog():
                            point_cost,
                            image_url,
                            category,
-                           availability AS available
+                           (COALESCE(availability, FALSE) AND api_available) AS available
                     FROM ProductCatalog
                     WHERE sponsor_id = %s AND catalog_enabled = TRUE
                       AND content_rating IN ('G', 'PG')
+                      AND ggdeals_slug IS NOT NULL
+                      AND ggdeals_slug != ''
                 """
                 params = [driver['sponsor_id']]
 
@@ -815,16 +832,25 @@ def add_to_cart(product_id):
     driver = get_catalog_driver()
     if not can_view_catalog(driver):
         return redirect('/driver/catalog')
-
+    
+    try:
+        refresh_catalog(driver['sponsor_id'], product_id)
+    
+    except GameLookupError as exc:
+        flash(str(exc), 'error')
+        return redirect('/driver/catalog')
+    
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
             # Only products from the driver's own sponsor's catalog
             cur.execute("""
-                SELECT product_name, availability AS available
+                SELECT product_name, (COALESCE(availability, FALSE) AND api_available) AS available
                 FROM ProductCatalog
                 WHERE product_id = %s AND sponsor_id = %s
                   AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
             """, (product_id, driver['sponsor_id']))
             product = cur.fetchone()
     finally:
@@ -887,10 +913,12 @@ def driver_cart():
                            point_cost,
                            image_url,
                            category,
-                           availability AS available
+                           (COALESCE(availability, FALSE) AND api_available) AS available
                     FROM ProductCatalog
                     WHERE sponsor_id = %s AND product_id IN ({placeholders})
                       AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
+                      AND ggdeals_slug IS NOT NULL
+                      AND ggdeals_slug != ''
                 """, [driver['sponsor_id'], *cart])
                 found = {row['product_id']: row for row in cur.fetchall()}
                 items = [found[i] for i in cart if i in found]
@@ -956,12 +984,21 @@ def redeem_cart(user_id, product_ids, request_key, reviewed_total):
                 conn.rollback()
                 return [row['redemption_id'] for row in existing]
 
+            if not set(product_ids).issubset(set(cart_ids())):
+                raise RedemptionError(
+                    'Your cart has changed. Please review your cart before checkout.'
+                )
+
             # Only the driver's own sponsor's products; locked in ID order so two
             # checkouts can't deadlock each other
             cur.execute(f"""
-                SELECT product_id, product_name, point_cost, availability
+                SELECT product_id, product_name, point_cost, (COALESCE(availability, FALSE) AND api_available) AS availability
                 FROM ProductCatalog
                 WHERE sponsor_id = %s AND product_id IN ({placeholders})
+                  AND catalog_enabled = TRUE
+                  AND content_rating IN ('G', 'PG')
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
                 ORDER BY product_id FOR UPDATE
             """, [driver['sponsor_id'], *product_ids])
             products = {row['product_id']: row for row in cur.fetchall()}
@@ -1016,9 +1053,13 @@ def driver_cart_checkout():
                            point_cost,
                            image_url,
                            category,
-                           availability AS available
+                           (COALESCE(availability, FALSE) AND api_available) AS available
                     FROM ProductCatalog
                     WHERE sponsor_id = %s AND product_id IN ({placeholders})
+                      AND catalog_enabled = TRUE
+                      AND content_rating IN ('G', 'PG')
+                      AND ggdeals_slug IS NOT NULL
+                      AND ggdeals_slug != ''
                 """, [driver['sponsor_id'], *cart])
                 found = {row['product_id']: row for row in cur.fetchall()}
     finally:
@@ -1088,10 +1129,12 @@ def render_driver_reward(product_id, template):
                        point_cost,
                        image_url,
                        category,
-                       availability AS available
+                       (COALESCE(availability, FALSE) AND api_available) AS available
                 FROM ProductCatalog
                 WHERE product_id = %s AND sponsor_id = %s
                   AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
             """, (product_id, driver['sponsor_id']))
             product = cur.fetchone()
     finally:
@@ -1398,6 +1441,106 @@ def fetch_ggdeals_game(slug, point_value=DEFAULT_POINT_VALUE):
         "point_cost": points
     }
 
+def refresh_catalog(sponsor_id, product_id=None):
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cur:
+            point_value = sponsor_point_value(cur, sponsor_id)
+
+            query = """
+                SELECT product_id, ggdeals_slug
+                FROM ProductCatalog
+                WHERE sponsor_id = %s
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
+            """
+
+            params = [sponsor_id]
+
+            if product_id is not None:
+                query += " AND product_id = %s"
+                params.append(product_id)
+
+            cur.execute(query, params)
+            products = cur.fetchall()
+
+        conn.rollback()
+
+        if product_id is not None and not products:
+            raise GameLookupError(
+                "This product has no linked API reference."
+            )
+
+        updated = 0
+
+        for product in products:
+            try:
+                game = fetch_ggdeals_game(
+                    product['ggdeals_slug'],
+                    point_value
+                )
+
+            except GameLookupError:
+                if product_id is not None:
+                    raise
+                continue
+
+            with conn.cursor() as cur:
+                if not game or game['point_cost'] is None:
+                    cur.execute("""
+                        UPDATE ProductCatalog
+                        SET api_available = FALSE
+                        WHERE product_id = %s
+                          AND sponsor_id = %s
+                          AND ggdeals_slug = %s
+                    """, (
+                        product['product_id'],
+                        sponsor_id,
+                        product['ggdeals_slug']
+                    ))
+
+                else:
+                    cur.execute("""
+                        UPDATE ProductCatalog
+                        SET price_usd = %s,
+                            point_cost = %s,
+                            api_available = TRUE
+                        WHERE product_id = %s
+                          AND sponsor_id = %s
+                          AND ggdeals_slug = %s
+                    """, (
+                        game['price_usd'],
+                        game['point_cost'],
+                        product['product_id'],
+                        sponsor_id,
+                        product['ggdeals_slug']
+                    ))
+
+                updated += cur.rowcount
+
+                reprice_sponsor_catalog(
+                    cur,
+                    sponsor_id,
+                    sponsor_point_value(cur, sponsor_id)
+                )
+            
+            conn.commit()
+
+            if product_id is not None:
+                if not game or game['point_cost'] is None:
+                    raise GameLookupError(
+                        "This product is currently unavailable."
+                    )
+
+        return updated
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
 
 def current_sponsor_point_value():
     """The logged-in sponsor user's company point value (403 if they have no company)."""

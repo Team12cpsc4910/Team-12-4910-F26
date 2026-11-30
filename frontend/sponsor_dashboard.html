@@ -167,10 +167,12 @@
               <td data-label="Points" class="num"><strong>{{ '{:,}'.format(item.point_cost) }}</strong></td>
               <td data-label="Status">
                 <div class="badge-stack">
-                  {% if item.available %}
-                    <span class="status in-stock">In stock</span>
-                  {% else %}
+                  {% if not item.available %}
                     <span class="status out-of-stock">Disabled</span>
+                  {% elif not item.api_available %}
+                    <span class="status out-of-stock">Out of stock</span>
+                  {% else %}
+                    <span class="status in-stock">In stock</span>
                   {% endif %}
                   {% if not rated %}
                     <span class="status pending">Needs rating</span>
