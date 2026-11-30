@@ -813,7 +813,7 @@ def get_sales_by_sponsor(sponsor_id=None, driver_id=None, start=None, end=None):
                 SELECT s.sponsor_id, s.sponsor_name, s.point_value,
                        COUNT(r.redemption_id) AS total_redemptions,
                        COALESCE(SUM(r.points_spent), 0) AS total_points,
-                       COALESCE(SUM(r.points_spent), 0) * s.point_value AS total_sales
+                       COALESCE(SUM(r.purchase_value_usd), 0) AS total_sales
                 FROM Sponsor s
                 LEFT JOIN RewardRedemption r ON r.sponsor_id = s.sponsor_id AND """ + SALE_FILTER + """
                 WHERE %s IS NULL OR s.sponsor_id = %s
@@ -833,7 +833,7 @@ def get_sales_by_driver(sponsor_id=None, driver_id=None, start=None, end=None):
                 SELECT d.driver_id, d.first_name, d.last_name, s.sponsor_id, s.sponsor_name,
                        COUNT(r.redemption_id) AS total_redemptions,
                        SUM(r.points_spent) AS total_points,
-                       SUM(r.points_spent) * s.point_value AS total_sales
+                       COALESCE(SUM(r.purchase_value_usd), 0) AS total_sales
                 FROM RewardRedemption r
                 JOIN DriverUser d ON r.driver_id = d.driver_id
                 JOIN Sponsor s ON r.sponsor_id = s.sponsor_id
@@ -852,7 +852,7 @@ def get_sales_details(sponsor_id=None, driver_id=None, start=None, end=None):
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT r.redemption_id, r.redeemed_at, r.product_name, r.points_spent, r.status,
-                       r.points_spent * s.point_value AS sale_amount,
+                       r.purchase_value_usd AS sale_amount,
                        s.sponsor_name, d.first_name, d.last_name
                 FROM RewardRedemption r
                 JOIN DriverUser d ON r.driver_id = d.driver_id
