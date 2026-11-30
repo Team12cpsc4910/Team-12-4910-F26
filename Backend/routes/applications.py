@@ -2,7 +2,7 @@ from flask import Blueprint, render_template, request, session, redirect, abort,
 
 from database import get_db_connection
 from db_procs import call_proc
-from security import check_csrf
+from security import check_csrf, with_admin_note
 
 applications_bp = Blueprint('applications', __name__)
 
@@ -333,7 +333,7 @@ def reject_application(username, app_id, reason):
 
     try:
         result = call_proc('RejectDriverApplication',
-                           app_id, row['sponsor_user_id'], reason, out_count=1)
+                           app_id, row['sponsor_user_id'], with_admin_note(reason), out_count=1)
         return bool(result['out'][0])
     except ValueError as exc:
         raise ApplicationError(str(exc)) from None

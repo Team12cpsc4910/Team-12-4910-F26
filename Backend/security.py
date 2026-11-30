@@ -160,6 +160,16 @@ def load_driver_sponsorship():
         conn.close()
 
 
+# When an admin is viewing as a sponsor user, actions they take are logged under the sponsor
+# user's account, so the log reason gets "[by admin <username>]" to show who really did it.
+def with_admin_note(reason, limit=255):
+    actor = session.get('impersonator')
+    if not actor or actor.get('user_type') != 'Admin':
+        return reason
+    note = f" [by admin {actor['username']}]"
+    return reason[:max(limit - len(note), 0)] + note
+
+
 def login_required(view):
     @wraps(view)
     def wrapped_view(*args, **kwargs):

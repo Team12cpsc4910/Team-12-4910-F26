@@ -158,7 +158,7 @@
 {% if session.get('impersonator') and role == 'Sponsor' and session['impersonator']['user_type'] == 'Admin' %}
 <div class="page impersonation-bar">
   <div class="notice notice-info" role="status">
-    <span>Viewing as sponsor user <strong>{{ username }}</strong> (signed in as admin {{ session['impersonator']['username'] }}).</span>
+    <span>Viewing as sponsor user <strong>{{ username }}</strong> (signed in as admin {{ session['impersonator']['username'] }}). You can do anything this sponsor user can; point changes and application rejections are logged as done by you.</span>
     <form action="/admin/stop-assuming" method="POST">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="button-small">Return to Admin</button>

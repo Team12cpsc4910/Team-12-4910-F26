@@ -5,7 +5,7 @@ from accounts import create_account, validate_name_and_email, AccountValidationE
 from database import get_db_connection
 from db_procs import call_proc
 from routes.applications import is_sponsor_session, find_sponsor_id
-from security import check_csrf, login_required
+from security import check_csrf, login_required, with_admin_note
 
 drivers_bp = Blueprint('drivers', __name__)
 
@@ -265,7 +265,7 @@ def change_driver_points(username, driver_id, points, reason, *, deduct=False):
 
     try:
         result = call_proc('ChangeDriverPoints',
-                           row['sponsor_user_id'], driver_id, change, reason,
+                           row['sponsor_user_id'], driver_id, change, with_admin_note(reason),
                            out_count=1)
         return bool(result['out'][0])
     except ValueError as exc:
