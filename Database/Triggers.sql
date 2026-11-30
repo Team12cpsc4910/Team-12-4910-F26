@@ -98,9 +98,11 @@ END //
 -- ============================================================
 -- Point-change alert for automatic point awards
 -- The daily award (AwardPointsToGoodStandingDrivers) runs inside the database, so the
--- website never sees it. Those rows have no sponsor user and a positive change; alert the
--- driver if their point-change alert is on. Sponsor changes (sponsor_user_id set) are
--- alerted by the website, and reward orders (negative) have their own order alert.
+-- website never sees it. Award rows have no sponsor user, a positive change, and the
+-- sponsor's configured award reason; alert the driver if their point-change alert is on.
+-- Sponsor changes (sponsor_user_id set) are alerted by the website, reward orders are
+-- negative, and order refunds (cancel / cheaper replacement) have their own reasons, so
+-- none of those match.
 -- ============================================================
 
 DROP TRIGGER IF EXISTS point_award_alert //
@@ -116,7 +118,9 @@ BEGIN
         FROM DriverSponsor ds
         JOIN Sponsor s ON s.sponsor_id = ds.sponsor_id
         JOIN DriverUser du ON du.driver_id = ds.driver_id
+        JOIN PointAwardConfig pac ON pac.sponsor_id = ds.sponsor_id
         WHERE ds.driver_sponsor_id = NEW.driver_sponsor_id
+          AND pac.award_reason = NEW.reason
           AND du.point_alerts = TRUE;
     END IF;
 END //
