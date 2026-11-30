@@ -283,7 +283,19 @@ def get_sponsor_application(username, app_id):
 # Approve Application: marks the application approved and adds the driver to the sponsor's
 # program in one transaction. Approval unlocks the sponsor's catalog on the driver dashboard.
 # Returns False if the application doesn't exist or belongs to a different sponsor company.
-def approve_application(username, app_id):
+def approve_application(username, app_id, reason):
+    reason = (reason or '').strip()
+
+    if not reason:
+        raise ApplicationError(
+            'Please enter a reason for approving this application.'
+        )
+
+    if len(reason) > 255:
+        raise ApplicationError(
+            'The reason must be 255 characters or fewer.'
+        )
+
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
@@ -302,7 +314,8 @@ def approve_application(username, app_id):
 
     try:
         result = call_proc('EnrollDriverWithSponsor',
-                           app_id, row['sponsor_user_id'], out_count=1)
+                   app_id, row['sponsor_user_id'],
+                   reason, out_count=1)
         return bool(result['out'][0])
     except ValueError as exc:
         raise ApplicationError(str(exc)) from None
@@ -374,8 +387,10 @@ def approve_sponsor_application(app_id):
         return redirect('/dashboard')
     check_csrf()
 
+    reason = request.form.get('approval_reason', '')
+
     try:
-        if not approve_application(session['username'], app_id):
+        if not approve_application(session['username'], app_id, reason):
             abort(404)
     except ApplicationError as exc:
         application = get_sponsor_application(session['username'], app_id)
