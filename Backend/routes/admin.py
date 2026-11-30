@@ -482,7 +482,7 @@ def get_admin_overview():
                     (SELECT COUNT(DISTINCT driver_id) FROM DriverSponsor WHERE status = 'Active') AS active_drivers,
                     (SELECT COUNT(*) FROM Sponsor) AS sponsors,
                     (SELECT COUNT(*) FROM DriverApp WHERE LOWER(state) = 'pending') AS pending_applications,
-                    (SELECT COUNT(*) FROM RewardRedemption WHERE status = 'Requested') AS open_orders,
+                    (SELECT COUNT(*) FROM RewardRedemption WHERE status IN ('Requested', 'Submitting', 'Submitted')) AS open_orders,
                     (SELECT COUNT(*) FROM UserAccount WHERE account_locked = TRUE OR login_locked = TRUE) AS locked_accounts
             """)
             return cur.fetchone()
@@ -678,7 +678,8 @@ def assume_driver(driver_id):
         abort(404)
     if driver['account_locked'] or driver['login_locked']:
         return redirect('/admin/drivers?locked=1')
-
+    
+    session.clear()
     session['impersonator'] = {'user_id': g.user['user_id'],
                                'username': g.user['username'],
                                'user_type': g.user['user_type'],
@@ -688,7 +689,59 @@ def assume_driver(driver_id):
     session['user_type'] = driver['user_type']
     session['auth_version'] = driver['auth_version']
     return redirect('/dashboard')
+@admin_bp.post('/admin/sponsor-users/<int:sponsor_user_id>/assume')
+@login_required
+def assume_sponsor(sponsor_user_id):
+    require_admin()
+    check_csrf()
 
+    if session.get('impersonator'):
+        abort(403)
+
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT u.user_id, u.username, u.user_type,
+                       u.auth_version, u.account_locked,
+                       u.login_locked
+                FROM SponsorUser su
+                JOIN UserAccount u ON u.user_id = su.user_id
+                WHERE su.sponsor_user_id = %s
+                  AND u.user_type = 'Sponsor'
+            """, (sponsor_user_id,))
+
+            target = cur.fetchone()
+
+    finally:
+        conn.close()
+
+    if not target:
+        abort(404)
+
+    if target['account_locked'] or target['login_locked']:
+        abort(403)
+
+    actor = {
+        key: g.user[key]
+        for key in (
+            'user_id',
+            'username',
+            'user_type',
+            'auth_version'
+        )
+    }
+
+    session.clear()
+    session['impersonator'] = actor
+
+    session.update({
+        key: target[key]
+        for key in actor
+    })
+
+    return redirect('/dashboard')
 
 @admin_bp.route('/admin/stop-assuming', methods=['POST'])
 @login_required
