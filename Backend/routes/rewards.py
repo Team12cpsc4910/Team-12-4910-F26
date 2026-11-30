@@ -597,7 +597,10 @@ def get_sponsor_catalog(user_id, *, search='', availability='', min_points='',
 
             if sponsor_id is None:
                 return []
-
+            
+            conn.rollback()
+            refresh_catalog(sponsor_id)
+            
             query = """
                 SELECT product_id, product_name, point_cost, image_url,
                        availability AS available, category, content_rating,
@@ -708,6 +711,8 @@ def driver_catalog():
     categories = []
 
     if can_view_catalog(driver):
+        refresh_catalog(driver['sponsor_id'])
+    
         conn = get_db_connection()
         try:
             with conn.cursor() as cur:
@@ -815,7 +820,14 @@ def add_to_cart(product_id):
     driver = get_catalog_driver()
     if not can_view_catalog(driver):
         return redirect('/driver/catalog')
-
+    
+    try:
+        refresh_catalog(driver['sponsor_id'], product_id)
+    
+    except GameLookupError as exc:
+        flash(str(exc), 'error')
+        return redirect('/driver/catalog')
+    
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
@@ -1407,6 +1419,99 @@ def fetch_ggdeals_game(slug, point_value=DEFAULT_POINT_VALUE):
         "point_cost": points
     }
 
+def refresh_catalog(sponsor_id, product_id=None):
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cur:
+            point_value = sponsor_point_value(cur, sponsor_id)
+
+            query = """
+                SELECT product_id, ggdeals_slug
+                FROM ProductCatalog
+                WHERE sponsor_id = %s
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
+            """
+
+            params = [sponsor_id]
+
+            if product_id is not None:
+                query += " AND product_id = %s"
+                params.append(product_id)
+
+            cur.execute(query, params)
+            products = cur.fetchall()
+
+        conn.rollback()
+
+        if product_id is not None and not products:
+            raise GameLookupError(
+                "This product has no linked API reference."
+            )
+
+        updated = 0
+
+        for product in products:
+            try:
+                game = fetch_ggdeals_game(
+                    product['ggdeals_slug'],
+                    point_value
+                )
+
+            except GameLookupError:
+                if product_id is not None:
+                    raise
+                continue
+
+            with conn.cursor() as cur:
+                if not game or game['point_cost'] is None:
+                    cur.execute("""
+                        UPDATE ProductCatalog
+                        SET availability = FALSE
+                        WHERE product_id = %s
+                          AND sponsor_id = %s
+                          AND ggdeals_slug = %s
+                    """, (
+                        product['product_id'],
+                        sponsor_id,
+                        product['ggdeals_slug']
+                    ))
+
+                else:
+                    cur.execute("""
+                        UPDATE ProductCatalog
+                        SET price_usd = %s,
+                            point_cost = %s
+                        WHERE product_id = %s
+                          AND sponsor_id = %s
+                          AND ggdeals_slug = %s
+                    """, (
+                        game['price_usd'],
+                        game['point_cost'],
+                        product['product_id'],
+                        sponsor_id,
+                        product['ggdeals_slug']
+                    ))
+
+                updated += cur.rowcount
+
+            conn.commit()
+
+            if product_id is not None:
+                if not game or game['point_cost'] is None:
+                    raise GameLookupError(
+                        "This product is currently unavailable."
+                    )
+
+        return updated
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
 
 def current_sponsor_point_value():
     """The logged-in sponsor user's company point value (403 if they have no company)."""
