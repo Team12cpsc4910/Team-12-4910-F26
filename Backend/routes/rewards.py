@@ -199,13 +199,42 @@ def driver_order(redemption_id):
                 WHERE r.redemption_id = %s AND d.user_id = %s
             """, (redemption_id, g.user['user_id']))
             order = cur.fetchone()
+
+            replacement_products = []
+
+            if order and order['status'] == 'Requested':
+                cur.execute("""
+                    SELECT p.product_id,
+                           p.product_name,
+                           p.point_cost
+                    FROM ProductCatalog p
+                    JOIN RewardRedemption r
+                      ON p.sponsor_id = r.sponsor_id
+                    JOIN DriverSponsor ds
+                      ON r.driver_sponsor_id = ds.driver_sponsor_id
+                    WHERE r.redemption_id = %s
+                      AND ds.status = 'Active'
+                      AND p.product_id != r.product_id
+                      AND p.availability = TRUE
+                      AND p.catalog_enabled = TRUE
+                      AND p.content_rating IN ('G', 'PG')
+                      AND p.point_cost > 0
+                    ORDER BY p.product_name
+                """, (redemption_id,))
+
+                replacement_products = cur.fetchall()
+
     finally:
         conn.close()
 
-    # Someone else's order looks the same as one that doesn't exist
     if not order:
         abort(404)
-    return render_template('driver_order.html', order=order)
+
+    return render_template(
+        'driver_order.html',
+        order=order,
+        replacement_products=replacement_products
+    )
 
 @rewards_bp.post('/driver/orders/<int:redemption_id>/cancel')
 @login_required
@@ -304,6 +333,168 @@ def cancel_redemption(redemption_id):
         conn.close()
 
     return redirect('/dashboard#orders')
+
+@rewards_bp.post('/driver/orders/<int:redemption_id>/update')
+@login_required
+def update_redemption(redemption_id):
+    require_role('Driver')
+    check_csrf()
+
+    selection = request.form.get('replacement', '')
+
+    try:
+        product_id, reviewed_cost = map(int, selection.split(':'))
+    except ValueError:
+        flash('Select a valid replacement product.', 'error')
+        return redirect(f'/driver/orders/{redemption_id}')
+
+    conn = get_db_connection()
+
+    try:
+        conn.begin()
+
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT r.*
+                FROM RewardRedemption r
+                JOIN DriverUser d ON r.driver_id = d.driver_id
+                WHERE r.redemption_id = %s
+                  AND d.user_id = %s
+                FOR UPDATE
+            """, (redemption_id, g.user['user_id']))
+
+            order = cur.fetchone()
+
+            if not order:
+                abort(404)
+
+            if order['status'] != 'Requested':
+                raise RedemptionError(
+                    'Only pending orders can be updated.'
+                )
+
+            if order['product_id'] == product_id:
+                raise RedemptionError(
+                    'Select a different product.'
+                )
+
+            cur.execute("""
+                SELECT driver_sponsor_id, points, status
+                FROM DriverSponsor
+                WHERE driver_sponsor_id = %s
+                  AND driver_id = %s
+                  AND sponsor_id = %s
+                FOR UPDATE
+            """, (
+                order['driver_sponsor_id'],
+                order['driver_id'],
+                order['sponsor_id']
+            ))
+
+            driver = cur.fetchone()
+
+            if not driver or driver['status'] != 'Active':
+                raise RedemptionError(
+                    'You must have an active sponsorship.'
+                )
+
+            cur.execute("""
+                SELECT product_id, product_name,
+                       point_cost, availability
+                FROM ProductCatalog
+                WHERE product_id = %s
+                  AND sponsor_id = %s
+                  AND catalog_enabled = TRUE
+                  AND content_rating IN ('G', 'PG')
+                FOR UPDATE
+            """, (product_id, order['sponsor_id']))
+
+            product = cur.fetchone()
+
+            if not product or not product['availability']:
+                raise RedemptionError(
+                    'The replacement product is unavailable.'
+                )
+
+            new_cost = product['point_cost']
+
+            if not isinstance(new_cost, int) or new_cost <= 0:
+                raise RedemptionError(
+                    'The replacement has an invalid price.'
+                )
+
+            if new_cost != reviewed_cost:
+                raise RedemptionError(
+                    'The price changed. Please review it again.'
+                )
+
+            difference = new_cost - order['points_spent']
+
+            if difference > driver['points']:
+                raise RedemptionError(
+                    'You do not have enough points.'
+                )
+
+            if difference != 0:
+                cur.execute("""
+                    UPDATE DriverSponsor
+                    SET points = points - %s
+                    WHERE driver_sponsor_id = %s
+                """, (
+                    difference,
+                    order['driver_sponsor_id']
+                ))
+
+                reason = f'Updated reward #{redemption_id}'
+
+                cur.execute("""
+                    INSERT INTO PointChangeLog
+                        (driver_sponsor_id,
+                         points_change, reason)
+                    VALUES (%s, %s, %s)
+                """, (
+                    order['driver_sponsor_id'],
+                    -difference,
+                    reason
+                ))
+
+            cur.execute("""
+                UPDATE RewardRedemption
+                SET product_id = %s,
+                    product_name = %s,
+                    points_spent = %s
+                WHERE redemption_id = %s
+                  AND status = 'Requested'
+            """, (
+                product['product_id'],
+                product['product_name'],
+                new_cost,
+                redemption_id
+            ))
+
+            if cur.rowcount != 1:
+                raise RedemptionError(
+                    'Unable to update this order.'
+                )
+
+        conn.commit()
+
+    except RedemptionError as exc:
+        conn.rollback()
+        flash(str(exc), 'error')
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    else:
+        flash('Your order was updated successfully.', 'success')
+
+    finally:
+        conn.close()
+
+    return redirect(f'/driver/orders/{redemption_id}')
+
 
 
 def sponsor_id_for_user(cur, user_id):
