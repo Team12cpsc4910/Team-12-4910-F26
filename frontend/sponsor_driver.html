@@ -47,6 +47,22 @@
           <p>@{{ driver.username }} &middot; {{ driver.sponsor_name }}</p>
         </div>
       </div>
+      {% if approved and not driver.account_locked %}
+          <form method="POST"
+                action="/sponsor/drivers/{{ driver.driver_id }}/assume">
+      
+              <input type="hidden"
+                     name="csrf_token"
+                     value="{{ csrf_token() }}">
+      
+              <button type="submit" class="button-small">
+                  {{ icon('user', 18) }}
+                  View as Driver
+              </button>
+      
+          </form>
+      {% endif %}
+        
     </section>
 
     {% if dropped %}{{ notice('success', driver.first_name ~ ' has been dropped from your program and no longer has access to your catalog.') }}{% endif %}
