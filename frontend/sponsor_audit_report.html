@@ -14,12 +14,6 @@
 {% include '_app_header.html' %}
 {% from '_icons.html' import icon %}
 
-{% set category_icons = {'applications': 'file', 'points': 'coins', 'passwords': 'lock', 'logins': 'user'} %}
-{% set detail_class = {
-  'Approved': 'approved', 'Rejected': 'rejected', 'Pending': 'pending',
-  'Success': 'approved', 'Failure': 'rejected', 'Locked': 'dropped',
-} %}
-
 <div class="page">
   <main>
 
@@ -65,68 +59,10 @@
 
     {% if not error %}
 
-    <section class="stat-grid audit-stats dash-section" aria-label="Events by category">
-      {% for key, label in categories.items() %}
-        <a class="stat-card{{ ' stat-card-active' if category == key }}"
-           href="/sponsor/reports/audit?category={{ key }}{% if dates.start %}&amp;start={{ dates.start }}{% endif %}{% if dates.end %}&amp;end={{ dates.end }}{% endif %}">
-          <span class="stat-icon">{{ icon(category_icons[key], 22) }}</span>
-          <span class="stat-label">{{ label }}s</span>
-          <strong class="stat-value">{{ '{:,}'.format(counts[key]) if (not category or category == key) else '—' }}</strong>
-          <span class="stat-link">{{ range_label }}</span>
-        </a>
-      {% endfor %}
-    </section>
-
-    <section class="panel dash-section" aria-labelledby="audit-title">
-      <div class="panel-heading">
-        <h2 id="audit-title">{{ icon('list', 20) }} Audit log{% if category %} <span class="count-pill">{{ categories[category] }}s</span>{% endif %}</h2>
-        {% if events %}
-          <a href="/sponsor/reports/audit.csv{{ ('?' ~ filter_query) if filter_query }}" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
-        {% endif %}
-      </div>
-      <p class="panel-intro">
-        Applications to your company, plus point changes, password changes, and login attempts for drivers in your program. Newest first.
-      </p>
-      {% if events %}
-        <div class="table-scroll">
-          <table class="catalog-table report-table stack-table">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Category</th>
-                <th>Driver</th>
-                <th>Details</th>
-                <th>Reason</th>
-                <th>By</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for e in events %}
-              <tr>
-                <td data-label="Date" class="date-cell"><span>{{ e.when.strftime('%b %d, %Y') }}<small>{{ e.when.strftime('%I:%M %p') }}</small></span></td>
-                <td data-label="Category"><span class="audit-category">{{ icon(category_icons[e.category], 14) }} {{ categories[e.category] }}</span></td>
-                <td data-label="Driver"><span class="cell-stack"><strong>{{ e.first_name }} {{ e.last_name }}</strong><small>@{{ e.username }}</small></span></td>
-                <td data-label="Details">
-                  {% if e.detail in detail_class %}
-                    <span class="status {{ detail_class[e.detail] }}">{{ e.detail }}</span>
-                  {% elif e.category == 'points' %}
-                    <strong class="{{ 'points-down' if e.detail.startswith('-') else 'points-up' }}">{{ e.detail }}</strong>
-                  {% else %}
-                    {{ e.detail }}
-                  {% endif %}
-                </td>
-                <td data-label="Reason">{{ e.reason or '—' }}</td>
-                <td data-label="By">{{ e.actor or '—' }}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        <p class="results-bar">{{ '{:,}'.format(events | length) }} event{{ 's' if events | length != 1 }}</p>
-      {% else %}
-        <p class="empty-state">No audit events{{ ' for this filter' if filtered else ' for your drivers yet' }}.</p>
-      {% endif %}
-    </section>
+    {% set audit_intro = 'Applications to your company, plus point changes, password changes, and login attempts for drivers in your program. Newest first.' %}
+    {% set empty_text = 'No audit events' ~ (' for this filter' if filtered else ' for your drivers yet') ~ '.' %}
+    {% set show_sponsor = false %}
+    {% include '_audit_log.html' %}
 
     {% endif %}
 

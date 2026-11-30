@@ -47,7 +47,7 @@
         <strong class="stat-value">{{ count('sponsors') }}</strong>
         <span class="stat-link">View sponsor users {{ icon('arrow-right', 16) }}</span>
       </a>
-      <a class="stat-card{{ ' stat-card-warning' if overview and overview.pending_applications }}" href="/admin/application-log">
+      <a class="stat-card{{ ' stat-card-warning' if overview and overview.pending_applications }}" href="/admin/audit-log?category=applications">
         <span class="stat-icon">{{ icon('file', 22) }}</span>
         <span class="stat-label">Pending applications</span>
         <strong class="stat-value">{{ count('pending_applications') }}</strong>
@@ -101,10 +101,10 @@
           </a>
         </li>
         <li>
-          <a href="/admin/application-log">
+          <a href="/admin/audit-log">
             <span class="app-icon">{{ icon('list', 22) }}</span>
-            <strong>Application log</strong>
-            <small>Every driver application and decision.</small>
+            <strong>Audit log</strong>
+            <small>Applications, point changes, password changes, and logins.</small>
           </a>
         </li>
       </ul>

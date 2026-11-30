@@ -9,7 +9,7 @@
   ('details', '/admin/reports?view=detailed' ~ ('&' ~ sales_qs if sales_qs else ''), 'Sales details', 'list'),
   ('invoices', '/admin/reports/invoices' ~ ('?' ~ sponsor_qs if sponsor_qs else ''), 'Invoices', 'file'),
   ('points', '/admin/reports/points', 'Driver points', 'coins'),
-  ('log', '/admin/application-log', 'Application log', 'file'),
+  ('log', '/admin/audit-log' ~ ('?' ~ sponsor_qs if sponsor_qs else ''), 'Audit log', 'list'),
 ] %}
 <nav class="tab-nav" aria-label="Report type">
   {% for key, href, label, icon_name in tabs %}

@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 from flask import Blueprint, abort, g, render_template, request
 
 from database import get_db_connection
+from audit_log import AUDIT_CATEGORIES, audit_csv_rows, audit_events
 from report_utils import ReportFilterError, csv_response, date_range_label, parse_date_range
 from routes.rewards import require_role, sponsor_id_for_user
 from security import login_required
@@ -125,88 +126,6 @@ def point_report_csv():
 # Audit log: applications, point changes, password changes, and login attempts
 # ---------------------------------------------------------------------------
 
-AUDIT_CATEGORIES = {
-    'applications': 'Driver application',
-    'points': 'Point change',
-    'passwords': 'Password change',
-    'logins': 'Login attempt',
-}
-
-# Drivers who are or were in the sponsor's program (password and login events are limited to them)
-PROGRAM_DRIVERS = """
-    SELECT DISTINCT ds.driver_id FROM DriverSponsor ds
-    WHERE ds.sponsor_id = %s AND ds.status IN ('Active', 'Inactive')
-"""
-
-DATE_FILTER = "AND (%s IS NULL OR {col} >= %s) AND (%s IS NULL OR {col} < %s)"
-
-
-def audit_events(cur, sponsor_id, category, start, end):
-    """Audit events for the sponsor's drivers, newest first, as uniform rows:
-    when, category, driver, username, detail, reason, actor."""
-    dates = (start, start, end, end)
-    events = []
-
-    if category in ('', 'applications'):
-        # Applications made to this sponsor (including drivers it rejected)
-        cur.execute("""
-            SELECT l.`datetime` AS `when`, d.first_name, d.last_name, u.username,
-                   CONCAT(UPPER(LEFT(a.state, 1)), LOWER(SUBSTRING(a.state, 2))) AS detail,
-                   l.reason, NULL AS actor
-            FROM DriverAppLog l
-            JOIN DriverApp a ON a.app_id = l.app_id
-            JOIN DriverUser d ON d.driver_id = a.driver_id
-            JOIN UserAccount u ON u.user_id = d.user_id
-            WHERE a.sponsor_id = %s
-        """ + DATE_FILTER.format(col='l.`datetime`'), (sponsor_id, *dates))
-        events += [{**row, 'category': 'applications'} for row in cur.fetchall()]
-
-    if category in ('', 'points'):
-        cur.execute("""
-            SELECT p.`datetime` AS `when`, d.first_name, d.last_name, u.username,
-                   CONCAT(IF(p.points_change > 0, '+', ''), FORMAT(p.points_change, 0), ' points') AS detail,
-                   p.reason,
-                   COALESCE(NULLIF(TRIM(CONCAT_WS(' ', su.first_name, su.last_name)), ''), 'System') AS actor
-            FROM PointChangeLog p
-            JOIN DriverSponsor ds ON ds.driver_sponsor_id = p.driver_sponsor_id
-            JOIN DriverUser d ON d.driver_id = ds.driver_id
-            JOIN UserAccount u ON u.user_id = d.user_id
-            LEFT JOIN SponsorUser su
-                   ON su.sponsor_user_id = p.sponsor_user_id AND su.sponsor_id = ds.sponsor_id
-            WHERE ds.sponsor_id = %s
-        """ + DATE_FILTER.format(col='p.`datetime`'), (sponsor_id, *dates))
-        events += [{**row, 'category': 'points'} for row in cur.fetchall()]
-
-    if category in ('', 'passwords'):
-        cur.execute("""
-            SELECT pc.`datetime` AS `when`, d.first_name, d.last_name, u.username,
-                   pc.change_type AS detail, NULL AS reason,
-                   CASE WHEN pc.changed_by_user_id = pc.user_id THEN 'Driver'
-                        WHEN by_user.user_type = 'Admin' THEN 'Administrator'
-                        ELSE by_user.username END AS actor
-            FROM PasswordChangeLog pc
-            JOIN DriverUser d ON d.user_id = pc.user_id
-            JOIN UserAccount u ON u.user_id = d.user_id
-            LEFT JOIN UserAccount by_user ON by_user.user_id = pc.changed_by_user_id
-            WHERE d.driver_id IN (""" + PROGRAM_DRIVERS + """)
-        """ + DATE_FILTER.format(col='pc.`datetime`'), (sponsor_id, *dates))
-        events += [{**row, 'category': 'passwords'} for row in cur.fetchall()]
-
-    if category in ('', 'logins'):
-        cur.execute("""
-            SELECT la.`datetime` AS `when`, d.first_name, d.last_name, u.username,
-                   la.status AS detail, NULL AS reason, NULL AS actor
-            FROM LoginAttemptLog la
-            JOIN DriverUser d ON d.user_id = la.user_id
-            JOIN UserAccount u ON u.user_id = d.user_id
-            WHERE d.driver_id IN (""" + PROGRAM_DRIVERS + """)
-        """ + DATE_FILTER.format(col='la.`datetime`'), (sponsor_id, *dates))
-        events += [{**row, 'category': 'logins'} for row in cur.fetchall()]
-
-    events.sort(key=lambda e: e['when'], reverse=True)
-    return events
-
-
 def build_audit_report():
     category = request.args.get('category', '')
     error = None
@@ -225,13 +144,19 @@ def build_audit_report():
             sponsor_id = sponsor_id_for_user(cur, g.user['user_id'])
             if sponsor_id is None:
                 abort(403)
-            events = [] if error else audit_events(cur, sponsor_id, category, start, end)
+            events = [] if error else audit_events(cur, sponsor_id=sponsor_id, drivers_only=True,
+                                                   category=category, start=start, end=end)
     finally:
         conn.close()
 
     counts = {key: sum(1 for e in events if e['category'] == key) for key in AUDIT_CATEGORIES}
     filters = {'category': category, 'start': dates['start'], 'end': dates['end']}
+    query = urlencode({key: value for key, value in filters.items() if value})
     return {
+        'card_links': {key: '/sponsor/reports/audit?' + urlencode(
+                           {k: v for k, v in {**filters, 'category': key}.items() if v})
+                       for key in AUDIT_CATEGORIES},
+        'csv_url': '/sponsor/reports/audit.csv' + ('?' + query if query else ''),
         'events': events, 'counts': counts, 'categories': AUDIT_CATEGORIES,
         'category': category, 'dates': dates, 'error': error,
         'range_label': date_range_label(dates if not error else {}),
@@ -255,9 +180,5 @@ def audit_report_csv():
     report = build_audit_report()
     if report['error']:
         abort(400)
-    rows = [[e['when'].strftime('%Y-%m-%d %H:%M'), AUDIT_CATEGORIES[e['category']],
-             f"{e['first_name']} {e['last_name']}", e['username'], e['detail'],
-             e['reason'] or '', e['actor'] or '']
-            for e in report['events']]
-    return csv_response('driver-audit-log.csv',
-                        ['Date', 'Category', 'Driver', 'Username', 'Details', 'Reason', 'Changed By'], rows)
+    header, rows = audit_csv_rows(report['events'])
+    return csv_response('driver-audit-log.csv', header, rows)

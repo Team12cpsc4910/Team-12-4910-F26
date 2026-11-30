@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
+from audit_log import AUDIT_CATEGORIES, audit_csv_rows, audit_events
 from report_utils import ReportFilterError, date_range_label, parse_date_range
 
 
@@ -1015,6 +1016,11 @@ def admin_report_csv(report):
                              line['total_redemptions'], line['total_points'], f"{line['sales']:.2f}", f"{line['fee']:.2f}"])
             rows.append([invoice['sponsor_name'], period, 'Total fee due', invoice['total_redemptions'],
                          invoice['total_points'], f"{invoice['sales']:.2f}", f"{invoice['fee_due']:.2f}"])
+    elif report == 'audit-log':
+        audit = build_admin_audit_log()
+        if audit['filters']['error']:
+            abort(400)
+        header, rows = audit_csv_rows(audit['events'], with_sponsor=True)
     elif report == 'points':
         header = ['Driver', 'Date', 'Change', 'Changed By', 'Reason', 'Sponsor']
         rows = [[f"{r['first_name']} {r['last_name']}", r['datetime'], r['points_change'],
@@ -1031,29 +1037,50 @@ def admin_report_csv(report):
                     headers={'Content-Disposition': f'attachment; filename={report}.csv'})
 
 
-def get_application_log(sponsor_id=None):
-    conn = get_db_connection()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT l.app_log_id, l.datetime, l.reason, a.app_id, a.state,
-                       d.first_name, d.last_name, s.sponsor_name
-                FROM DriverAppLog l
-                JOIN DriverApp a ON l.app_id = a.app_id
-                JOIN DriverUser d ON a.driver_id = d.driver_id
-                JOIN Sponsor s ON a.sponsor_id = s.sponsor_id
-                WHERE %s IS NULL OR a.sponsor_id = %s
-                ORDER BY l.datetime DESC, l.app_log_id DESC
-            """, (sponsor_id, sponsor_id))
-            return cur.fetchall()
-    finally:
-        conn.close()
+def build_admin_audit_log():
+    """Audit log filters (sponsor, category, dates) from the query string -> the page/CSV data."""
+    f = sales_filters(with_driver=False)
+    category = request.args.get('category', '')
+    if category not in ('', *AUDIT_CATEGORIES):
+        f['error'], category = f['error'] or 'Choose a valid audit log category.', ''
+    events = []
+    if not f['error']:
+        conn = get_db_connection()
+        try:
+            with conn.cursor() as cur:
+                events = audit_events(cur, sponsor_id=f['sponsor_id'], category=category,
+                                      start=f['start'], end=f['end'])
+        finally:
+            conn.close()
+
+    filters = {'sponsor_id': f['sponsor_id'], 'category': category,
+               'start': f['dates']['start'], 'end': f['dates']['end']}
+    query = urlencode({key: value for key, value in filters.items() if value})
+    return {
+        'filters': f, 'category': category, 'categories': AUDIT_CATEGORIES, 'events': events,
+        'counts': {key: sum(1 for e in events if e['category'] == key) for key in AUDIT_CATEGORIES},
+        'range_label': f['range_label'], 'filtered': any(filters.values()),
+        'card_links': {key: '/admin/audit-log?' + urlencode(
+                           {k: v for k, v in {**filters, 'category': key}.items() if v})
+                       for key in AUDIT_CATEGORIES},
+        'csv_url': '/admin/reports/download/audit-log' + ('?' + query if query else ''),
+        'selected_sponsor_id': f['sponsor_id'],
+    }
+
+
+@admin_bp.route('/admin/audit-log')
+@login_required
+def admin_audit_log():
+    require_admin()
+    report = build_admin_audit_log()
+    return render_template('admin_audit_log.html', **report), (400 if report['filters']['error'] else 200)
 
 
 @admin_bp.route('/admin/application-log')
 @login_required
 def admin_application_log():
+    # The application log is now one category of the full audit log
     require_admin()
     sponsor_id = request.args.get('sponsor_id', type=int)
-    return render_template('admin_application_log.html', sponsors=get_sponsors(),
-                           log=get_application_log(sponsor_id), selected_sponsor_id=sponsor_id)
+    return redirect('/admin/audit-log?category=applications'
+                    + (f'&sponsor_id={sponsor_id}' if sponsor_id else ''))
