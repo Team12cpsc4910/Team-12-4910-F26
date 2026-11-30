@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Invoices - Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/style.css?v=37">
+</head>
+<body class="app-body">
+
+{% include '_app_header.html' %}
+{% from '_icons.html' import icon %}
+
+{% set report_tab = 'invoices' %}
+{% set qs = ('?' ~ invoice_query) if invoice_query else '' %}
+{% set total_sales = invoices | sum(attribute='sales') %}
+{% set total_fees = invoices | sum(attribute='fee_due') %}
+{% set billed = invoices | selectattr('fee_due') | list %}
+
+<div class="page">
+  <main>
+
+    <section class="page-heading">
+      <div>
+        <h1>Reports</h1>
+        <p>Reward sales across every sponsor, plus driver point and application history.</p>
+      </div>
+    </section>
+
+    {% include '_report_tabs.html' %}
+
+    <!-- Filters -->
+    <section class="panel no-print" aria-labelledby="filter-title">
+      <h2 id="filter-title" class="visually-hidden">Invoice filters</h2>
+      <form action="/admin/reports/invoices" method="get" class="filter-bar report-filter-bar">
+        <label class="filter-field">
+          <span>Sponsor</span>
+          <select name="sponsor_id">
+            <option value="">All sponsors</option>
+            {% for sponsor in filters.sponsors %}
+              <option value="{{ sponsor.sponsor_id }}" {% if sponsor.sponsor_id == filters.sponsor_id %}selected{% endif %}>{{ sponsor.sponsor_name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="filter-field">
+          <span>From</span>
+          <input type="date" name="start" value="{{ filters.dates.start }}">
+        </label>
+        <label class="filter-field">
+          <span>To</span>
+          <input type="date" name="end" value="{{ filters.dates.end }}">
+        </label>
+        <div class="filter-actions">
+          <button type="submit" class="button-small">Apply</button>
+          {% if filters.filtered or filters.error %}<a href="/admin/reports/invoices" class="text-link">Clear</a>{% endif %}
+        </div>
+      </form>
+      {% if filters.error %}
+        <div class="notice notice-error notice-with-icon" role="alert">{{ icon('info', 18) }}<span>{{ filters.error }}</span></div>
+      {% endif %}
+    </section>
+
+    {% if not filters.error %}
+
+    <section class="stat-grid stat-grid-3 dash-section no-print" aria-label="Invoice totals">
+      <div class="stat-card stat-card-primary">
+        <span class="stat-icon">{{ icon('chart', 22) }}</span>
+        <span class="stat-label">Total fees due</span>
+        <strong class="stat-value">${{ '{:,.2f}'.format(total_fees) }}</strong>
+        <span class="stat-link">{{ fee_percent }}% of sales &middot; {{ filters.range_label }}</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-icon">{{ icon('coins', 22) }}</span>
+        <span class="stat-label">Sales invoiced</span>
+        <strong class="stat-value">${{ '{:,.2f}'.format(total_sales) }}</strong>
+        <span class="stat-link">Cancelled orders aren't billed</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-icon">{{ icon('building', 22) }}</span>
+        <span class="stat-label">Sponsors with a fee due</span>
+        <strong class="stat-value">{{ billed | length }} <small class="stat-of">of {{ invoices | length }}</small></strong>
+        <span class="stat-link">One invoice per sponsor</span>
+      </div>
+    </section>
+
+    <div class="invoice-actions no-print">
+      {% if invoices %}
+        <a href="/admin/reports/download/invoices{{ qs }}" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
+        <button type="button" class="button-ghost" onclick="window.print()">{{ icon('file', 16) }} Print invoices</button>
+      {% endif %}
+    </div>
+
+    {% for invoice in invoices %}
+    <article class="panel invoice dash-section" aria-labelledby="invoice-{{ invoice.sponsor_id }}">
+      <header class="invoice-header">
+        <div>
+          <span class="invoice-kicker">Invoice</span>
+          <h2 id="invoice-{{ invoice.sponsor_id }}">{{ invoice.sponsor_name }}</h2>
+          <p>From Good Driver Incentive Program</p>
+        </div>
+        <dl class="invoice-meta">
+          <div><dt>Period</dt><dd>{{ filters.range_label }}</dd></div>
+          <div><dt>Issued</dt><dd>{{ issued.strftime('%b %d, %Y') }}</dd></div>
+          <div><dt>Point value</dt><dd>${{ '%.2f' | format(invoice.point_value or 0) }} per point</dd></div>
+          <div><dt>Fee rate</dt><dd>{{ fee_percent }}% of sales</dd></div>
+        </dl>
+      </header>
+
+      {% if invoice.drivers %}
+        <div class="table-scroll">
+          <table class="catalog-table report-table stack-table invoice-table">
+            <thead>
+              <tr>
+                <th>Driver</th>
+                <th class="num">Purchases</th>
+                <th class="num">Points spent</th>
+                <th class="num">Sales</th>
+                <th class="num">Fee ({{ fee_percent }}%)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for line in invoice.drivers %}
+              <tr>
+                <td data-label="Driver"><strong>{{ line.first_name }} {{ line.last_name }}</strong></td>
+                <td data-label="Purchases" class="num">{{ '{:,}'.format(line.total_redemptions) }}</td>
+                <td data-label="Points spent" class="num">{{ '{:,}'.format(line.total_points) }}</td>
+                <td data-label="Sales" class="num">${{ '{:,.2f}'.format(line.sales) }}</td>
+                <td data-label="Fee" class="num">${{ '{:,.2f}'.format(line.fee) }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td data-label="">Total</td>
+                <td data-label="Purchases" class="num">{{ '{:,}'.format(invoice.total_redemptions) }}</td>
+                <td data-label="Points spent" class="num">{{ '{:,}'.format(invoice.total_points) }}</td>
+                <td data-label="Sales" class="num">${{ '{:,.2f}'.format(invoice.sales) }}</td>
+                <td data-label="Fee" class="num">${{ '{:,.2f}'.format(invoice.fee_due) }}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      {% else %}
+        <p class="empty-state">No purchases in this period.</p>
+      {% endif %}
+
+      <div class="invoice-due">
+        <span>Total fee due</span>
+        <strong>${{ '{:,.2f}'.format(invoice.fee_due) }}</strong>
+      </div>
+    </article>
+    {% else %}
+      <p class="empty-state dash-section">There are no sponsors to invoice yet.</p>
+    {% endfor %}
+
+    {% endif %}
+
+  </main>
+</div>
+</body>
+</html>

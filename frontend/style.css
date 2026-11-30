@@ -5044,3 +5044,187 @@ button.alert-save {
   color: #94a3b8;
   font-size: 0.85em;
 }
+
+/* Admin invoices: one card per sponsor */
+.invoice-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* A <button> styled like the .button-ghost links (overrides the global button look) */
+.invoice-actions button.button-ghost {
+  width: auto;
+  margin: 0;
+  padding: 8px 14px;
+  background: transparent;
+  box-shadow: none;
+  color: #4ade80;
+  font-size: 0.85em;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.invoice-actions button.button-ghost:hover {
+  color: #0b1220;
+  background: #00e676;
+  box-shadow: none;
+  transform: none;
+}
+
+.invoice-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.invoice-header h2 {
+  margin: 2px 0 4px;
+  font-size: 1.4em;
+}
+
+.invoice-header p {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 0.9em;
+}
+
+.invoice-kicker {
+  color: #00e676;
+  font-size: 0.75em;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+}
+
+.invoice-meta {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 6px 24px;
+  margin: 0;
+}
+
+.invoice-meta div {
+  display: flex;
+  flex-direction: column;
+}
+
+.invoice-meta dt {
+  color: #94a3b8;
+  font-size: 0.78em;
+  font-weight: 600;
+}
+
+.invoice-meta dd {
+  margin: 0;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.invoice-due {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 16px;
+  margin-top: 16px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: rgba(0, 230, 118, 0.08);
+  border: 1px solid rgba(0, 230, 118, 0.25);
+}
+
+.invoice-due span {
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.invoice-due strong {
+  color: #00e676;
+  font-size: 1.5em;
+}
+
+.stat-of {
+  color: #94a3b8;
+  font-size: 0.5em;
+  font-weight: 600;
+}
+
+/* Printing: just the content (invoices print one per page, in dark ink on white) */
+@media print {
+  .app-header,
+  nav.tab-nav,
+  .no-print {
+    display: none !important;
+  }
+
+  body.app-body {
+    background: #ffffff !important;
+    color: #111827;
+  }
+
+  .page {
+    padding: 0;
+  }
+
+  .page-heading {
+    display: none;
+  }
+
+  .panel.invoice {
+    break-after: page;
+    break-inside: avoid;
+    background: #ffffff;
+    border: 1px solid #d1d5db;
+    box-shadow: none;
+    color: #111827;
+  }
+
+  .invoice-header h2,
+  .invoice-meta dd,
+  .invoice-due strong,
+  .invoice-due span,
+  .invoice .report-table th,
+  .invoice .report-table td,
+  .invoice .report-table strong {
+    color: #111827 !important;
+  }
+
+  .invoice .report-table thead,
+  .invoice .report-table tfoot,
+  .invoice-due {
+    background: #f3f4f6 !important;
+  }
+
+  /* Paper is narrow enough to trigger the phone card layout; print invoices as real tables */
+  .invoice .stack-table { display: table; width: 100%; }
+  .invoice .stack-table thead { display: table-header-group; }
+  .invoice .stack-table tbody { display: table-row-group; }
+  .invoice .stack-table tfoot { display: table-footer-group; }
+  .invoice .stack-table tr {
+    display: table-row;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .invoice .stack-table td {
+    display: table-cell;
+    width: auto;
+    padding: 8px 12px;
+    text-align: left;
+    border-bottom: 1px solid #e5e7eb;
+  }
+  .invoice .stack-table td.num { text-align: right; }
+  .invoice .stack-table td::before { content: none; }
+  .invoice .report-table th {
+    background: #f3f4f6 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+}

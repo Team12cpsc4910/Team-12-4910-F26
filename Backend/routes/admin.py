@@ -12,6 +12,8 @@ from security import login_required, check_csrf
 from db_procs import call_proc
 from pymysql.cursors import DictCursor
 from urllib.parse import urlencode
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 
 from report_utils import ReportFilterError, date_range_label, parse_date_range
 
@@ -756,7 +758,7 @@ def get_sales_by_sponsor(sponsor_id=None, driver_id=None, start=None, end=None):
         with conn.cursor() as cur:
             # Every sponsor is listed (with zeros), unless one sponsor is chosen
             cur.execute("""
-                SELECT s.sponsor_id, s.sponsor_name,
+                SELECT s.sponsor_id, s.sponsor_name, s.point_value,
                        COUNT(r.redemption_id) AS total_redemptions,
                        COALESCE(SUM(r.points_spent), 0) AS total_points,
                        COALESCE(SUM(r.points_spent), 0) * s.point_value AS total_sales
@@ -831,12 +833,12 @@ def get_sponsor_driver_choices(sponsor_id):
         conn.close()
 
 
-def sales_filters():
+def sales_filters(with_driver=True):
     """Sponsor, driver, and date filters from the query string, checked. A driver can only be
     chosen within a sponsor. Returns a dict; 'error' is set if a filter is invalid."""
     sponsors = get_sponsors()
     sponsor_id = request.args.get('sponsor_id', type=int)
-    driver_id = request.args.get('driver_id', type=int)
+    driver_id = request.args.get('driver_id', type=int) if with_driver else None
     error = None
     try:
         start, end, dates = parse_date_range(request.args)
@@ -916,6 +918,58 @@ def admin_point_report():
     )
 
 
+# Invoices: the program's fee is 1% of each sponsor's sales. One invoice per sponsor for the
+# chosen dates, with a line per driver: their purchases, sales, and the fee those sales generated.
+FEE_RATE = Decimal('0.01')
+FEE_PERCENT = f'{(FEE_RATE * 100).normalize():f}'  # "1"
+
+
+def fee_for(amount):
+    return (Decimal(str(amount or 0)) * FEE_RATE).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+def build_invoices(sponsor_id, start, end):
+    """One invoice per sponsor (or just the chosen one), including sponsors with no sales."""
+    sponsors = get_sales_by_sponsor(sponsor_id, None, start, end)
+    lines = get_sales_by_driver(sponsor_id, None, start, end)
+    invoices = []
+    for sponsor in sponsors:
+        drivers = []
+        for line in lines:
+            if line['sponsor_id'] == sponsor['sponsor_id']:
+                sales = Decimal(str(line['total_sales'] or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                drivers.append({**line, 'sales': sales, 'fee': fee_for(sales)})
+        invoices.append({
+            **sponsor,
+            'drivers': drivers,
+            'sales': sum((d['sales'] for d in drivers), Decimal('0.00')),
+            # The total is the sum of the driver lines, so the invoice always adds up
+            'fee_due': sum((d['fee'] for d in drivers), Decimal('0.00')),
+        })
+    return invoices
+
+
+def invoice_filters():
+    """Sponsor and date filters for invoices (no driver filter: an invoice covers every driver)."""
+    f = sales_filters(with_driver=False)
+    query = {'sponsor_id': f['sponsor_id'], 'start': f['dates']['start'], 'end': f['dates']['end']}
+    f['filtered'] = any(query.values())
+    f['sales_query'] = urlencode({key: value for key, value in query.items() if value})
+    return f
+
+
+@admin_bp.route('/admin/reports/invoices')
+@login_required
+def admin_invoices():
+    require_admin()
+    f = invoice_filters()
+    invoices = [] if f['error'] else build_invoices(f['sponsor_id'], f['start'], f['end'])
+    return render_template('admin_invoices.html', filters=f, invoices=invoices,
+                           fee_percent=FEE_PERCENT, issued=date.today(),
+                           selected_sponsor_id=f['sponsor_id'],
+                           invoice_query=f['sales_query']), (400 if f['error'] else 200)
+
+
 def csv_safe(value):
     if isinstance(value, str) and value[:1] in ('=', '+', '-', '@', '\t', '\r'):
         return "'" + value
@@ -948,6 +1002,19 @@ def admin_report_csv(report):
         rows = [[r['redeemed_at'], f"{r['first_name']} {r['last_name']}", r['sponsor_name'], r['product_name'],
                  r['points_spent'], f"{r['sale_amount']:.2f}", r['status']]
                 for r in get_sales_details(*args)]
+    elif report == 'invoices':
+        f = invoice_filters()
+        if f['error']:
+            abort(400)
+        period = f['range_label']
+        header = ['Sponsor', 'Period', 'Driver', 'Purchases', 'Points Spent', 'Sales', f'Fee ({FEE_PERCENT}%)']
+        rows = []
+        for invoice in build_invoices(f['sponsor_id'], f['start'], f['end']):
+            for line in invoice['drivers']:
+                rows.append([invoice['sponsor_name'], period, f"{line['first_name']} {line['last_name']}",
+                             line['total_redemptions'], line['total_points'], f"{line['sales']:.2f}", f"{line['fee']:.2f}"])
+            rows.append([invoice['sponsor_name'], period, 'Total fee due', invoice['total_redemptions'],
+                         invoice['total_points'], f"{invoice['sales']:.2f}", f"{invoice['fee_due']:.2f}"])
     elif report == 'points':
         header = ['Driver', 'Date', 'Change', 'Changed By', 'Reason', 'Sponsor']
         rows = [[f"{r['first_name']} {r['last_name']}", r['datetime'], r['points_change'],
