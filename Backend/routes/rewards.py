@@ -207,6 +207,104 @@ def driver_order(redemption_id):
         abort(404)
     return render_template('driver_order.html', order=order)
 
+@rewards_bp.post('/driver/orders/<int:redemption_id>/cancel')
+@login_required
+def cancel_redemption(redemption_id):
+    require_role('Driver')
+    check_csrf()
+
+    conn = get_db_connection()
+
+    try:
+        conn.begin()
+
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT r.redemption_id, r.driver_sponsor_id,
+                       r.driver_id, r.sponsor_id, r.points_spent,
+                       r.status, r.product_name
+                FROM RewardRedemption r
+                JOIN DriverUser d ON r.driver_id = d.driver_id
+                WHERE r.redemption_id = %s AND d.user_id = %s
+                FOR UPDATE
+            """, (redemption_id, g.user['user_id']))
+
+            order = cur.fetchone()
+
+            if not order:
+                abort(404)
+
+            if order['status'] != 'Requested':
+                raise RedemptionError(
+                    'Only pending orders can be cancelled.'
+                )
+
+            cur.execute("""
+                UPDATE RewardRedemption
+                SET status = 'Cancelled'
+                WHERE redemption_id = %s
+                  AND status = 'Requested'
+            """, (redemption_id,))
+
+            if cur.rowcount != 1:
+                raise RedemptionError(
+                    'This order can no longer be cancelled.'
+                )
+
+            cur.execute("""
+                UPDATE DriverSponsor
+                SET points = points + %s
+                WHERE driver_sponsor_id = %s
+                  AND driver_id = %s
+                  AND sponsor_id = %s
+            """, (
+                order['points_spent'],
+                order['driver_sponsor_id'],
+                order['driver_id'],
+                order['sponsor_id']
+            ))
+
+            if cur.rowcount != 1:
+                raise RedemptionError(
+                    'Unable to refund points for this order.'
+                )
+
+            reason = (
+                f'Cancelled reward #{redemption_id}: '
+                f'{order["product_name"]}'
+            )
+
+            cur.execute("""
+                INSERT INTO PointChangeLog
+                    (driver_sponsor_id, points_change, reason)
+                VALUES (%s, %s, %s)
+            """, (
+                order['driver_sponsor_id'],
+                order['points_spent'],
+                reason
+            ))
+
+        conn.commit()
+
+    except RedemptionError as exc:
+        conn.rollback()
+        flash(str(exc), 'error')
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    else:
+        flash(
+            f'Order cancelled. {order["points_spent"]} points refunded.',
+            'success'
+        )
+
+    finally:
+        conn.close()
+
+    return redirect('/dashboard#orders')
+
 
 def sponsor_id_for_user(cur, user_id):
     cur.execute('SELECT sponsor_id FROM SponsorUser WHERE user_id = %s', (user_id,))
