@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Driver Point Report</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/style.css?v=36">
+</head>
+<body class="app-body">
+
+{% include '_app_header.html' %}
+{% from '_icons.html' import icon %}
+
+{% set gained = changes | selectattr('points_change', 'gt', 0) | sum(attribute='points_change') %}
+{% set lost = changes | selectattr('points_change', 'lt', 0) | sum(attribute='points_change') %}
+{% set who = (selected.first_name ~ ' ' ~ selected.last_name) if selected else 'All drivers' %}
+
+<div class="page">
+  <main>
+
+    <section class="page-heading">
+      <div>
+        <h1>Reports</h1>
+        <p>Point activity and audit history for the drivers in your program.</p>
+      </div>
+    </section>
+
+    {% include '_sponsor_report_tabs.html' %}
+
+    <!-- Filters -->
+    <section class="panel" aria-labelledby="filter-title">
+      <h2 id="filter-title" class="visually-hidden">Report filters</h2>
+      <form action="/sponsor/reports/points" method="get" class="filter-bar report-filter-bar">
+        <label class="filter-field">
+          <span>Driver</span>
+          <select name="driver_id">
+            <option value="">All drivers</option>
+            {% for driver in drivers %}
+              <option value="{{ driver.driver_id }}" {% if driver.driver_id == selected_driver_id %}selected{% endif %}>
+                {{ driver.first_name }} {{ driver.last_name }}{% if driver.status != 'Active' %} (dropped){% endif %}
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="filter-field">
+          <span>From</span>
+          <input type="date" name="start" value="{{ dates.start }}">
+        </label>
+        <label class="filter-field">
+          <span>To</span>
+          <input type="date" name="end" value="{{ dates.end }}">
+        </label>
+        <div class="filter-actions">
+          <button type="submit" class="button-small">Apply</button>
+          {% if filtered or error %}<a href="/sponsor/reports/points" class="text-link">Clear</a>{% endif %}
+        </div>
+      </form>
+      {% if error %}
+        <div class="notice notice-error notice-with-icon" role="alert">{{ icon('info', 18) }}<span>{{ error }}</span></div>
+      {% endif %}
+    </section>
+
+    {% if not error %}
+
+    <section class="stat-grid stat-grid-3 dash-section" aria-label="Point totals">
+      <div class="stat-card">
+        <span class="stat-icon">{{ icon('activity', 22) }}</span>
+        <span class="stat-label">Point changes</span>
+        <strong class="stat-value">{{ '{:,}'.format(changes | length) }}</strong>
+        <span class="stat-link">{{ who }} &middot; {{ range_label }}</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-icon">{{ icon('arrow-right', 22) }}</span>
+        <span class="stat-label">Points added</span>
+        <strong class="stat-value points-up">+{{ '{:,}'.format(gained) }}</strong>
+        <span class="stat-link">Awards, bonuses, and refunds</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-icon">{{ icon('arrow-left', 22) }}</span>
+        <span class="stat-label">Points removed</span>
+        <strong class="stat-value points-down">{{ '{:,}'.format(lost) }}</strong>
+        <span class="stat-link">Deductions and reward orders</span>
+      </div>
+    </section>
+
+    <!-- Per-driver totals -->
+    <section class="panel dash-section" aria-labelledby="drivers-title">
+      <div class="panel-heading">
+        <h2 id="drivers-title">{{ icon('users', 20) }} Driver totals <span class="count-pill">{{ summary | length }}</span></h2>
+      </div>
+      <p class="panel-intro">Each driver's current point balance, and the points added and removed {{ 'in this date range' if dates.start or dates.end else 'so far' }}.</p>
+      {% if summary %}
+        <div class="table-scroll">
+          <table class="catalog-table report-table stack-table">
+            <thead>
+              <tr>
+                <th>Driver</th>
+                <th class="num">Total points</th>
+                <th class="num">Added</th>
+                <th class="num">Removed</th>
+                <th class="num">Changes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in summary %}
+              <tr>
+                <td data-label="Driver">
+                  <strong>{{ row.first_name }} {{ row.last_name }}</strong>
+                  {% if row.status != 'Active' %} <span class="status dropped">Dropped</span>{% endif %}
+                </td>
+                <td data-label="Total points" class="num"><strong>{{ '{:,}'.format(row.points) }}</strong></td>
+                <td data-label="Added" class="num{{ ' points-up' if row.added }}">{{ ('+' ~ '{:,}'.format(row.added)) if row.added else '0' }}</td>
+                <td data-label="Removed" class="num{{ ' points-down' if row.removed }}">{{ '{:,}'.format(row.removed) if row.removed else '0' }}</td>
+                <td data-label="Changes" class="num">{{ row.change_count }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="empty-state">There are no drivers in your program yet.</p>
+      {% endif %}
+    </section>
+
+    <!-- Every change -->
+    <section class="panel dash-section" aria-labelledby="changes-title">
+      <div class="panel-heading">
+        <h2 id="changes-title">{{ icon('coins', 20) }} Point changes</h2>
+        {% if changes %}
+          <a href="/sponsor/reports/points.csv{{ ('?' ~ filter_query) if filter_query }}" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
+        {% endif %}
+      </div>
+      <p class="panel-intro">Newest first. Changes no sponsor user made, such as reward orders, refunds, and automatic awards, show as System.</p>
+      {% if changes %}
+        <div class="table-scroll">
+          <table class="catalog-table report-table stack-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Driver</th>
+                <th class="num">Change</th>
+                <th>Changed by</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in changes %}
+              <tr>
+                <td data-label="Date" class="date-cell"><span>{{ row.datetime.strftime('%b %d, %Y') }}<small>{{ row.datetime.strftime('%I:%M %p') }}</small></span></td>
+                <td data-label="Driver">{{ row.first_name }} {{ row.last_name }}</td>
+                <td data-label="Change" class="num {{ 'points-up' if row.points_change > 0 else 'points-down' }}"><strong>{{ '+' if row.points_change > 0 }}{{ '{:,}'.format(row.points_change) }}</strong></td>
+                <td data-label="Changed by">{{ row.changed_by }}</td>
+                <td data-label="Reason">{{ row.reason }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="results-bar">{{ changes | length }} point change{{ 's' if changes | length != 1 }}</p>
+      {% else %}
+        <p class="empty-state">No point changes{{ ' for this filter' if filtered else ' for your drivers yet' }}.</p>
+      {% endif %}
+    </section>
+
+    {% endif %}
+
+  </main>
+</div>
+</body>
+</html>

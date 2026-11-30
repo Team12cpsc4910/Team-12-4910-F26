@@ -1,6 +1,7 @@
 from flask import Blueprint, render_template, request, g, abort
 from accounts import create_account, AccountValidationError
 from database import get_db_connection
+from db_procs import call_proc
 from security import login_required, check_csrf
 
 accounts_bp = Blueprint('accounts', __name__)

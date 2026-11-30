@@ -2,68 +2,245 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sponsor Dashboard</title>
-  <link rel="stylesheet" href="/style.css?v=5" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/style.css?v=21">
 </head>
-<body>
-  <div class="container">
-    <nav>
-      <a href="/sponsor/applications">Applications</a>
-      <a href="/profile">My Profile</a>
-      <a href="/logout">Log Out</a>
-    </nav>
-    <main>
-      <h1 style="text-align: center;">Sponsor Dashboard</h1>
-      <p style="text-align: center;">Welcome, Sponsor. Your product catalog and driver reports will appear here.</p>
+<body class="app-body">
 
-      <!-- Product catalog: Price (points) column shows product price in driver points; Availability column shows current stock status -->
-      <h2>Product Catalog</h2>
-      <table class="catalog-table">
-        <thead>
-          <tr>
-            <th>Product</th>
-            <th>Price (points)</th>
-            <th>Availability</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td colspan="3" class="catalog-empty">Catalog will load here from the product API.</td>
-          </tr>
-        </tbody>
-      </table>
+{% include '_app_header.html' %}
+{% from '_icons.html' import icon %}
 
-      <!-- Driver Point Report: driver name identifies which driver each point change row belongs to -->
-      <h2>Driver Point Report</h2>
-      <table class="catalog-table">
-        <thead>
-          <tr>
-            <th>Driver</th>
-            <th>Date</th>
-            <th>Change</th>
-            <th>Changed By</th>
-            <th>Reason</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% if report %}
-            {% for row in report %}
+{% set categories = ('Games', 'Gift Cards', 'Electronics', 'Entertainment', 'Other') %}
+{% set filtered = catalog_filters.search or catalog_filters.availability or catalog_filters.min_points or catalog_filters.max_points %}
+{% set needs_rating = catalog | rejectattr('content_rating', 'in', ('G', 'PG')) | list %}
+{% set ns = namespace(visible=0) %}
+{% for item in catalog %}
+  {% if item.catalog_enabled and item.content_rating in ('G', 'PG') %}{% set ns.visible = ns.visible + 1 %}{% endif %}
+{% endfor %}
+
+<div class="page">
+  <main>
+
+    <section class="page-heading">
+      <div>
+        <h1>Sponsor dashboard</h1>
+        <p>Manage the rewards your drivers can buy and keep an eye on their points.</p>
+      </div>
+      <div class="heading-actions">
+        <a href="/sponsor/games" class="button-ghost">{{ icon('search', 16) }} Find games</a>
+      </div>
+    </section>
+
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+      <div class="notice {{ 'notice-error' if category == 'error' else 'notice-success' }} notice-with-icon" role="status">
+        {{ icon('info' if category == 'error' else 'check', 18) }}<span>{{ message }}</span>
+      </div>
+    {% endfor %}
+
+    {% if needs_rating %}
+      <div class="notice notice-warning notice-with-icon" role="status">
+        {{ icon('info', 18) }}
+        <span>
+          <strong>{{ needs_rating | length }} reward{{ ' is' if needs_rating | length == 1 else 's are' }} hidden from drivers</strong>
+          because {{ 'it has' if needs_rating | length == 1 else 'they have' }} no content rating.
+          Choose G or PG in the highlighted rows below and select Save.
+        </span>
+      </div>
+    {% endif %}
+
+    <!-- At a glance -->
+    <section class="stat-grid" aria-label="Catalog summary">
+      <div class="stat-card stat-card-primary">
+        <span class="stat-icon">{{ icon('gift', 22) }}</span>
+        <span class="stat-label">Rewards{{ ' shown' if filtered }}</span>
+        <strong class="stat-value">{{ catalog | length }}</strong>
+        <a href="#catalog" class="stat-link">Manage catalog {{ icon('arrow-right', 16) }}</a>
+      </div>
+      <div class="stat-card">
+        <span class="stat-icon">{{ icon('check', 22) }}</span>
+        <span class="stat-label">Visible to drivers</span>
+        <strong class="stat-value">{{ ns.visible }}</strong>
+        <span class="stat-link">Rated and allowed by your rules</span>
+      </div>
+      <div class="stat-card{{ ' stat-card-warning' if needs_rating }}">
+        <span class="stat-icon">{{ icon('info', 22) }}</span>
+        <span class="stat-label">Need a rating</span>
+        <strong class="stat-value">{{ needs_rating | length }}</strong>
+        <span class="stat-link">{{ 'Hidden until rated' if needs_rating else 'All rewards rated' }}</span>
+      </div>
+      <a class="stat-card" href="/sponsor/reports/points">
+        <span class="stat-icon">{{ icon('activity', 22) }}</span>
+        <span class="stat-label">Point changes</span>
+        <strong class="stat-value">{{ '{:,}'.format(report | length) }}</strong>
+        <span class="stat-link">View report {{ icon('arrow-right', 16) }}</span>
+      </a>
+    </section>
+
+    <!-- Catalog management -->
+    <section class="panel" id="catalog" aria-labelledby="catalog-title">
+      <div class="panel-heading">
+        <h2 id="catalog-title">{{ icon('gift', 20) }} Product catalog</h2>
+        <a href="/sponsor/catalog/rules" class="panel-meta">{{ icon('list', 16) }} Automatic catalog rules</a>
+      </div>
+
+      <form method="GET" action="/dashboard" class="filter-bar" role="search">
+        <div class="search-field">
+          <label for="catalog-search" class="visually-hidden">Search rewards</label>
+          {{ icon('search', 18) }}
+          <input type="search" id="catalog-search" name="search" value="{{ catalog_filters.search }}"
+                 maxlength="100" placeholder="Search rewards">
+        </div>
+        <label class="filter-field">
+          <span>Stock</span>
+          <select name="availability">
+            <option value="">All</option>
+            <option value="in_stock" {{ 'selected' if catalog_filters.availability == 'in_stock' }}>In stock</option>
+            <option value="out_of_stock" {{ 'selected' if catalog_filters.availability == 'out_of_stock' }}>Out of stock</option>
+          </select>
+        </label>
+        <label class="filter-field filter-number">
+          <span>Min points</span>
+          <input type="number" name="min_points" min="1" max="1000000" value="{{ catalog_filters.min_points }}">
+        </label>
+        <label class="filter-field filter-number">
+          <span>Max points</span>
+          <input type="number" name="max_points" min="1" max="1000000" value="{{ catalog_filters.max_points }}">
+        </label>
+        <label class="filter-field">
+          <span>Sort by</span>
+          <select name="sort">
+            <option value="name" {{ 'selected' if catalog_filters.sort in ('', 'name') }}>Name</option>
+            <option value="points_asc" {{ 'selected' if catalog_filters.sort == 'points_asc' }}>Points: low to high</option>
+            <option value="points_desc" {{ 'selected' if catalog_filters.sort == 'points_desc' }}>Points: high to low</option>
+          </select>
+        </label>
+        <div class="filter-actions">
+          <button type="submit" class="button-small">Apply</button>
+          {% if filtered or catalog_filters.sort %}<a href="/dashboard#catalog" class="text-link">Clear</a>{% endif %}
+        </div>
+      </form>
+
+      {% if catalog_error %}
+        <div class="notice notice-error notice-with-icon" role="alert">{{ icon('info', 18) }}<span>{{ catalog_error }}</span></div>
+      {% endif %}
+
+      <div class="results-bar">
+        <span>{{ catalog | length }} reward{{ '' if catalog | length == 1 else 's' }}{{ ' match your filters' if filtered else '' }}</span>
+      </div>
+
+      {% if catalog %}
+      <div class="table-scroll">
+        <table class="catalog-table manage-table">
+          <thead>
             <tr>
-              <td>{{ row.first_name }} {{ row.last_name }}</td>
-              <td>{{ row.datetime }}</td>
-              <td>{% if row.points_change > 0 %}+{% endif %}{{ row.points_change }}</td>
-              <td>{{ row.changed_by }}</td>
-              <td>{{ row.reason }}</td>
+              <th>Reward</th>
+              <th class="num">Points</th>
+              <th>Status</th>
+              <th>Category &amp; rating</th>
+              <th><span class="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in catalog %}
+            {% set rated = item.content_rating in ('G', 'PG') %}
+            <tr class="{{ 'needs-rating' if not rated }}">
+              <td data-label="Reward">
+                <div class="manage-reward">
+                  <span class="manage-thumb">
+                    {% if item.image_url %}
+                      <img src="{{ item.image_url }}" alt="" loading="lazy">
+                    {% else %}
+                      <span class="product-placeholder">{{ icon('gift', 20) }}</span>
+                    {% endif %}
+                  </span>
+                  <div>
+                    <strong>{{ item.product_name }}</strong>
+                    <small>{{ item.category or 'No category' }}</small>
+                  </div>
+                </div>
+              </td>
+              <td data-label="Points" class="num"><strong>{{ '{:,}'.format(item.point_cost) }}</strong></td>
+              <td data-label="Status">
+                <div class="badge-stack">
+                  {% if not item.available %}
+                    <span class="status out-of-stock">Disabled</span>
+                  {% elif not item.api_available %}
+                    <span class="status out-of-stock">Out of stock</span>
+                  {% else %}
+                    <span class="status in-stock">In stock</span>
+                  {% endif %}
+                  {% if not rated %}
+                    <span class="status pending">Needs rating</span>
+                  {% elif not item.catalog_enabled %}
+                    <span class="status neutral">Hidden by rules</span>
+                  {% else %}
+                    <span class="status approved">Visible</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td data-label="Category & rating">
+                <form method="POST" action="/sponsor/catalog/{{ item.product_id }}/settings" class="classify-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <label>
+                    <span class="visually-hidden">Category for {{ item.product_name }}</span>
+                    <select name="category" required>
+                      {% for cat in categories %}
+                        <option value="{{ cat }}" {{ 'selected' if item.category == cat }}>{{ cat }}</option>
+                      {% endfor %}
+                    </select>
+                  </label>
+                  <label>
+                    <span class="visually-hidden">Content rating for {{ item.product_name }}</span>
+                    <select name="content_rating" required>
+                      <option value="Unrated" {{ 'selected' if not rated }}>Unrated</option>
+                      <option value="G" {{ 'selected' if item.content_rating == 'G' }}>G</option>
+                      <option value="PG" {{ 'selected' if item.content_rating == 'PG' }}>PG</option>
+                    </select>
+                  </label>
+                  <label class="check-label" title="Apply my automatic catalog rules to this reward">
+                    <input type="checkbox" name="auto_managed" {{ 'checked' if item.auto_managed }}> Auto rules
+                  </label>
+                  <button type="submit" class="button-small">Save</button>
+                </form>
+              </td>
+              <td data-label="Actions">
+                <div class="row-actions">
+                  <form method="POST" action="/sponsor/catalog/{{ item.product_id }}/availability">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="link-button">
+                      {% if item.available %}Disable{% else %}Enable{% endif %}
+                    </button>
+                  </form>
+                  <form method="POST" action="/sponsor/catalog/{{ item.product_id }}/remove"
+                        onsubmit="return confirm('Remove this reward from your catalog? Rewards that drivers have already ordered can only be disabled.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="link-button link-danger" aria-label="Remove {{ item.product_name }}">
+                      {{ icon('trash', 16) }} Remove
+                    </button>
+                  </form>
+                </div>
+              </td>
             </tr>
             {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+        <p class="empty-state">
+          {% if filtered %}
+            No rewards match your filters. <a href="/dashboard#catalog">Clear filters</a>
           {% else %}
-            <tr>
-              <td colspan="5" class="catalog-empty">No point changes for your drivers yet.</td>
-            </tr>
+            Your catalog is empty. <a href="/sponsor/games">Find games with GG.deals</a>.
           {% endif %}
-        </tbody>
-      </table>
-    </main>
-  </div>
+        </p>
+      {% endif %}
+    </section>
+
+  </main>
+</div>
 </body>
 </html>

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+
+    <title>Password recovery</title>
+
+    <link rel="stylesheet" href="/style.css">
+</head>
+
+<body>
+
+<main class="page">
+
+    <section class="auth-card"
+             style="margin: 3rem auto; max-width: 440px;">
+
+        {% if mode == 'request' %}
+
+        <h2>Forgot password?</h2>
+
+        <p>Enter the email associated with your account.</p>
+
+        {% if message %}
+        <p role="status">{{ message }}</p>
+        {% endif %}
+
+        <form action="/forgot-password"
+              method="post"
+              class="auth-form">
+
+            <input type="hidden"
+                   name="csrf_token"
+                   value="{{ csrf_token() }}">
+
+            <div class="form-group">
+
+                <label for="email">Email</label>
+
+                <input id="email"
+                       type="email"
+                       name="email"
+                       maxlength="100"
+                       autocomplete="email"
+                       required>
+
+            </div>
+
+            <button type="submit">
+                Send reset link
+            </button>
+
+        </form>
+
+        {% elif mode == 'reset' %}
+
+        <h2>Reset password</h2>
+
+        <p>
+            Choose a different password with at least
+            8 characters, one uppercase letter and one number.
+        </p>
+
+        {% if error %}
+        <p class="auth-error" role="alert">
+            {{ error }}
+        </p>
+        {% endif %}
+
+        <form action="/reset-password"
+              method="post"
+              class="auth-form">
+
+            <input type="hidden"
+                   name="csrf_token"
+                   value="{{ csrf_token() }}">
+
+            <input type="hidden"
+                   name="token"
+                   value="{{ token }}">
+
+            <div class="form-group">
+
+                <label for="new_password">
+                    New password
+                </label>
+
+                <input type="password"
+                       id="new_password"
+                       name="new_password"
+                       autocomplete="new-password"
+                       maxlength="128"
+                       required>
+
+            </div>
+
+            <div class="form-group">
+
+                <label for="confirm_password">
+                    Confirm password
+                </label>
+
+                <input type="password"
+                       id="confirm_password"
+                       name="confirm_password"
+                       autocomplete="new-password"
+                       maxlength="128"
+                       required>
+
+            </div>
+
+            <button type="submit">
+                Reset password
+            </button>
+
+        </form>
+
+        <p>
+            <a href="/forgot-password">
+                Request another link
+            </a>
+        </p>
+
+        {% elif mode == 'complete' %}
+
+        <h2>Password reset complete</h2>
+
+        <p>Log in with your new password.</p>
+
+        {% else %}
+
+        <h2>Invalid reset link</h2>
+
+        <p>
+            <a href="/forgot-password">
+                Request a new link
+            </a>
+        </p>
+
+        {% endif %}
+
+        <p>
+            <a href="/">Back to login</a>
+        </p>
+
+    </section>
+
+</main>
+
+</body>
+</html>

@@ -1,0 +1,191 @@
+{#- Shared header for logged-in pages: {% include '_app_header.html' %} right after <body class="app-body">.
+    Shows the logo (goes to the dashboard), the role's main links with the current page highlighted,
+    and on the right the sponsor switcher (drivers with 2+ active sponsorships), the cart (drivers),
+    and an account menu with profile, password, and log out. -#}
+{% from '_icons.html' import icon %}
+{% set role = session.get('user_type', '') %}
+{% set username = session.get('username', '') %}
+
+{% if role == 'Driver' %}
+  {% set nav_links = [
+    ('/dashboard', 'Dashboard', 'home', ['/dashboard', '/driver/orders']),
+    ('/driver/catalog', 'Rewards Catalog', 'gift', ['/driver/catalog']),
+    ('/applications', 'Applications', 'file', ['/applications']),
+  ] %}
+{% elif role == 'Sponsor' %}
+  {% set nav_links = [
+    ('/dashboard', 'Dashboard', 'home', ['/dashboard', '/sponsor/catalog', '/sponsor/games']),
+    ('/sponsor/drivers', 'Drivers', 'users', ['/sponsor/drivers']),
+    ('/sponsor/applications', 'Applications', 'file', ['/sponsor/applications']),
+    ('/sponsor/redemptions', 'Reward Orders', 'package', ['/sponsor/redemptions']),
+    ('/sponsor/reports', 'Reports', 'chart', ['/sponsor/reports']),
+    ('/sponsor/company', 'Company', 'building', ['/sponsor/company']),
+  ] %}
+{% elif role == 'Admin' %}
+  {% set nav_links = [
+    ('/dashboard', 'Dashboard', 'home', ['/dashboard']),
+    ('/admin/drivers', 'Drivers', 'users', ['/admin/drivers']),
+    ('/admin/sponsor-users', 'Sponsor Users', 'building', ['/admin/sponsor-users']),
+    ('/admin/admin-users', 'Admin Users', 'shield', ['/admin/admin-users']),
+    ('/admin/reports', 'Reports', 'chart', ['/admin/reports']),
+    ('/admin/audit-log', 'Audit Log', 'list', ['/admin/audit-log', '/admin/application-log']),
+  ] %}
+{% else %}
+  {% set nav_links = [] %}
+{% endif %}
+
+<header class="app-header">
+  <div class="app-header-inner">
+
+    <a class="brand" href="/dashboard" aria-label="Good Driver Incentive Program home">
+      <span class="brand-mark" aria-hidden="true">{{ icon('shield') }}</span>
+      <span class="brand-name">Good Driver</span>
+    </a>
+
+    <nav class="app-nav" aria-label="Main">
+      {% for href, label, icon_name, prefixes in nav_links %}
+        {% set ns = namespace(active=false) %}
+        {% for prefix in prefixes %}
+          {% if request.path == prefix or request.path.startswith(prefix ~ '/') %}{% set ns.active = true %}{% endif %}
+        {% endfor %}
+        <a href="{{ href }}" class="app-nav-link{% if ns.active %} active{% endif %}"{% if ns.active %} aria-current="page"{% endif %}>
+          {{ icon(icon_name) }}<span>{{ label }}</span>
+        </a>
+      {% endfor %}
+    </nav>
+
+    <div class="app-actions">
+
+      {% if role == 'Admin' %}
+        <a href="/admin/accounts/new" class="icon-button{% if request.path == '/admin/accounts/new' %} active{% endif %}"
+           aria-label="Create user" title="Create user">{{ icon('user-plus', 22) }}</a>
+      {% endif %}
+
+      {% if role == 'Driver' and active_sponsors %}
+        <details class="user-menu sponsor-switcher">
+          <summary class="user-menu-button"
+                   aria-label="Active sponsor: {{ active_sponsor.sponsor_name if active_sponsor else 'None' }}"
+                   title="Switch sponsor">
+            <span class="avatar" aria-hidden="true">{{ icon('building', 18) }}</span>
+            <span class="user-menu-name">{{ active_sponsor.sponsor_name if active_sponsor else 'Choose sponsor' }}</span>
+            {{ icon('chevron-down', 16) }}
+          </summary>
+          <div class="user-menu-panel">
+            <div class="user-menu-header">
+              <strong>Switch sponsor</strong>
+              <span>{{ active_sponsors | length }} active</span>
+            </div>
+            {% for s in active_sponsors %}
+              {% if active_sponsor and s.sponsor_id == active_sponsor.sponsor_id %}
+                <span class="user-menu-current">
+                  {{ icon('check', 16) }}{{ s.sponsor_name }}
+                  <small>{{ '{:,}'.format(s.points) }} pts</small>
+                </span>
+              {% else %}
+                <form method="POST" action="/driver/switch-sponsor/{{ s.sponsor_id }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="link-button">
+                    {{ icon('building', 16) }}{{ s.sponsor_name }}
+                    <small>{{ '{:,}'.format(s.points) }} pts</small>
+                  </button>
+                </form>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </details>
+      {% endif %}
+
+      {% if role == 'Driver' %}
+        {% set unread = unread_alert_count() if unread_alert_count is defined else 0 %}
+        <a href="/alerts"
+           class="icon-button{% if request.path.startswith('/alerts') %} active{% endif %}"
+           aria-label="Alerts, {{ unread }} unread" title="Alerts">
+          {{ icon('bell', 22) }}
+          {% if unread %}<span class="badge" aria-hidden="true">{{ unread if unread < 100 else '99+' }}</span>{% endif %}
+        </a>
+
+        {% set items_in_cart = cart_count() %}
+        <a href="/driver/cart"
+           class="icon-button{% if request.path.startswith('/driver/cart') %} active{% endif %}"
+           aria-label="Cart, {{ items_in_cart }} item{{ '' if items_in_cart == 1 else 's' }}" title="Cart">
+          {{ icon('cart', 22) }}
+          {% if items_in_cart %}<span class="badge" aria-hidden="true">{{ items_in_cart if items_in_cart < 100 else '99+' }}</span>{% endif %}
+        </a>
+      {% endif %}
+
+      <details class="user-menu">
+        <summary class="user-menu-button" aria-label="Account menu for {{ username }}" title="Account">
+          <span class="avatar" aria-hidden="true">{{ icon('user', 18) }}</span>
+          <span class="user-menu-name">{{ username }}</span>
+          {{ icon('chevron-down', 16) }}
+        </summary>
+        <div class="user-menu-panel">
+          <div class="user-menu-header">
+            <strong>{{ username }}</strong>
+            <span>{{ role }} account</span>
+          </div>
+          <a href="/profile">{{ icon('user', 18) }}My Profile</a>
+          {# An admin viewing as a driver can't change that driver's password #}
+          {% if not session.get('impersonator') %}
+          <a href="/login-history">
+                {{ icon('list', 18) }}
+                Login History
+          </a>
+          <a href="{{ '/admin/password' if role == 'Admin' else '/password' }}">{{ icon('lock', 18) }}Change Password</a>
+          {% endif %}
+          {% if session.get('impersonator') %}
+                <form method="POST" action="/admin/stop-assuming">
+                    <input type="hidden"
+                           name="csrf_token"
+                           value="{{ csrf_token() }}">
+            
+                    <button type="submit" class="link-button">
+                        {{ icon('arrow-left', 18) }}
+                        Return to {{ session['impersonator']['user_type'] }}
+                    </button>
+                </form>
+            {% endif %}
+        
+          <a href="/logout" class="user-menu-logout">{{ icon('logout', 18) }}Log Out</a>
+        </div>
+      </details>
+
+    </div>
+  </div>
+</header>
+
+{# Admin viewing as a sponsor user: a banner on every sponsor page with the way back #}
+{% if session.get('impersonator') and role == 'Sponsor' and session['impersonator']['user_type'] == 'Admin' %}
+<div class="page impersonation-bar">
+  <div class="notice notice-info" role="status">
+    <span>Viewing as sponsor user <strong>{{ username }}</strong> (signed in as admin {{ session['impersonator']['username'] }}). You can do anything this sponsor user can; point changes and application rejections are logged as done by you.</span>
+    <form action="/admin/stop-assuming" method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="button-small">Return to Admin</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<script>
+  // Close every dropdown (account menu, sponsor switcher) on outside click or Escape
+  (function () {
+    const menus = document.querySelectorAll('.user-menu');
+    if (!menus.length) return;
+    document.addEventListener('click', function (event) {
+      menus.forEach(function (menu) {
+        if (menu.open && !menu.contains(event.target)) menu.open = false;
+      });
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') {
+        menus.forEach(function (menu) {
+          if (menu.open) {
+            menu.open = false;
+            menu.querySelector('summary').focus();
+          }
+        });
+      }
+    });
+  })();
+</script>

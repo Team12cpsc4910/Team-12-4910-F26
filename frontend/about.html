@@ -2,41 +2,122 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>About - Good Driver Incentive Program</title>
-  <link rel="stylesheet" href="/style.css?v=5" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
+  <link rel="stylesheet" href="/style.css?v=27" />
 </head>
-<body>
-  <div class="container">
-    <!-- Nav bar: updated links to use Flask routes -->
-    <nav>
-      <a href="https://main.d13wzj1s6istn6.amplifyapp.com/">Home</a>
-      <a href="/about">About</a>
+<body class="auth-body">
+
+  <!-- Static page (served by Amplify too), so no Jinja: everything here is plain HTML + JS -->
+  <header class="site-header">
+    <a class="brand" href="https://main.d13wzj1s6istn6.amplifyapp.com/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z" />
+          <path d="M8.5 12l2.5 2.5 4.5-5" />
+        </svg>
+      </span>
+      <span>Good Driver <span class="brand-sub">Incentive Program</span></span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="https://main.d13wzj1s6istn6.amplifyapp.com/about.html" aria-current="page">About</a>
+      <a class="nav-cta" href="https://main.d13wzj1s6istn6.amplifyapp.com/">Log In</a>
     </nav>
+  </header>
 
-    <main>
-      <h1>About</h1>
-      <!-- Values come from the AboutPage table via the /about route in Backend/routes/about.py -->
-      {% if about %}
-      <dl class="about-info">
-        <dt>Product Name</dt>
-        <dd>{{ about.product_name }}</dd>
+  <main class="about-layout">
 
-        <dt>Product Description</dt>
-        <dd>{{ about.product_description }}</dd>
+    <section class="about-hero">
+      <p class="eyebrow">About the project</p>
+      <h1 id="product_name">Good Driver Incentive Program</h1>
+      <p class="lead" id="product_description">Drivers can earn points and redeem sponsor rewards.</p>
+    </section>
 
-        <dt>Team #</dt>
-        <dd>{{ about.team_number }}</dd>
+    <section class="about-facts" aria-label="Release information">
+      <div class="about-fact">
+        <span class="about-fact-label">Team</span>
+        <strong>#<span id="team_number">12</span></strong>
+      </div>
+      <div class="about-fact">
+        <span class="about-fact-label">Version (Sprint)</span>
+        <strong id="version_number">Not available</strong>
+      </div>
+      <div class="about-fact">
+        <span class="about-fact-label">Release date</span>
+        <strong id="release_date">Not available</strong>
+      </div>
+    </section>
 
-        <dt>Version # (Sprint #)</dt>
-        <dd>{{ about.version_number }}</dd>
+    <p id="about-status" class="about-status" role="status" aria-live="polite"></p>
 
-        <dt>Release Date</dt>
-        <dd>{{ about.release_date }}</dd>
-      </dl>
-      {% else %}
-      <p class="catalog-empty">About information is currently unavailable.</p>
-      {% endif %}
-    </main>
-  </div>
+    <section class="about-how" aria-labelledby="how-title">
+      <h2 id="how-title">How it works</h2>
+      <ol class="about-steps">
+        <li>
+          <span class="about-step-number">1</span>
+          <strong>Drivers join a sponsor</strong>
+          <p>Drivers apply to a sponsor company's incentive program.</p>
+        </li>
+        <li>
+          <span class="about-step-number">2</span>
+          <strong>Sponsors award points</strong>
+          <p>Sponsors add points for good driving and record the reason.</p>
+        </li>
+        <li>
+          <span class="about-step-number">3</span>
+          <strong>Drivers redeem rewards</strong>
+          <p>Drivers spend points on rewards from their sponsor's catalog.</p>
+        </li>
+      </ol>
+    </section>
+
+  </main>
+
+  <footer class="site-footer">
+    <span>&copy; 2026 Team 12 &middot; Good Driver Incentive Program</span>
+    <a href="https://main.d13wzj1s6istn6.amplifyapp.com/">Log In</a>
+  </footer>
+
+  <script>
+    // This page is deployed as static HTML on Amplify, so Jinja cannot run here.
+    // Ask the Flask backend for AboutPage values; keep the fallback if unavailable.
+    const apiOrigin = (window.location.hostname === 'main.d13wzj1s6istn6.amplifyapp.com')
+      ? 'https://team12-backend-api.duckdns.org'
+      : window.location.origin;
+    fetch(`${apiOrigin}/api/about`)
+      .then(response => {
+        if (!response.ok) throw new Error('About request failed');
+        return response.json();
+      })
+      .then(data => {
+  for (const key of ['product_name', 'product_description', 'team_number',
+                     'version_number', 'release_date']) {
+    if (data[key] !== undefined && data[key] !== null) {
+      
+      let displayValue = String(data[key]);
+
+      if (key === 'release_date') {
+        // date formatting
+        const d = new Date(data[key]);
+        const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+        const day = String(d.getUTCDate()).padStart(2, '0');
+        const year = d.getUTCFullYear();
+        
+        displayValue = `${month}/${day}/${year}`; 
+      }
+      
+      document.getElementById(key).textContent = displayValue;
+    }
+  }
+  
+  if (!data.available) {
+    document.getElementById('about-status').textContent =
+      'Current sprint information is unavailable.';
+  }
+})
+  </script>
 </body>
 </html>

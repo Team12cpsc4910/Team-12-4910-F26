@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ driver.first_name }} {{ driver.last_name }} - Driver</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/style.css?v=34">
+</head>
+<body class="app-body">
+
+{% include '_app_header.html' %}
+{% from '_icons.html' import icon %}
+
+{% set name = (driver.first_name ~ ' ' ~ driver.last_name) | trim %}
+{% set active = driver.sponsorships | selectattr('status', 'equalto', 'Active') | list %}
+{% set dropped_from = (driver.sponsorships | selectattr('sponsor_id', 'equalto', dropped) | first) if dropped else none %}
+{% set status_class = {'Approved': 'approved', 'Pending': 'pending', 'Rejected': 'rejected', 'Dropped': 'dropped'} %}
+
+<div class="page">
+  <main>
+
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <ol>
+        <li><a href="/admin/drivers">Drivers</a></li>
+        <li aria-current="page">{{ icon('chevron-right', 14) }}<span>{{ name }}</span></li>
+      </ol>
+    </nav>
+
+    <section class="page-heading">
+      <div class="heading-with-avatar">
+        <span class="app-icon avatar-initials avatar-md {{ 'is-muted' if driver.account_locked else 'is-approved' }}" aria-hidden="true">
+          {{ ((driver.first_name or '?')[0] ~ (driver.last_name or '')[:1]) | upper }}
+        </span>
+        <div>
+          <h1 class="order-title">
+            {{ name }}
+            {% if driver.account_locked %}<span class="status dropped">{{ icon('lock', 12) }} Locked</span>
+            {% else %}<span class="status {{ status_class.get(driver.application_status, 'neutral') }}">{{ driver.application_status }}</span>{% endif %}
+          </h1>
+          <p>@{{ driver.username }} &middot; Driver in {{ active | length }} sponsor program{{ '' if active | length == 1 else 's' }}</p>
+        </div>
+      </div>
+    </section>
+
+    {% if dropped_from %}
+      <div class="notice notice-success notice-with-icon" role="status">
+        {{ icon('check', 18) }}<span>{{ driver.first_name }} was dropped from {{ dropped_from.sponsor_name }} and has been sent an alert.</span>
+      </div>
+    {% endif %}
+
+    <div class="form-layout">
+
+      <div>
+        <section class="panel" aria-labelledby="programs-title">
+          <div class="panel-heading">
+            <h2 id="programs-title">{{ icon('building', 20) }} Sponsor programs <span class="count-pill">{{ active | length }} active</span></h2>
+          </div>
+
+          {% if drop_error %}
+            <div class="notice notice-error notice-with-icon" role="alert">{{ icon('info', 18) }}<span>{{ drop_error }}</span></div>
+          {% endif %}
+
+          {% if driver.sponsorships %}
+            <ul class="app-list membership-list">
+              {% for s in driver.sponsorships %}
+              {% set is_active = s.status == 'Active' %}
+              <li>
+                <span class="app-icon {{ 'is-approved' if is_active else 'is-muted' }}" aria-hidden="true">{{ icon('building', 20) }}</span>
+                <div class="app-info">
+                  <strong>{{ s.sponsor_name }}</strong>
+                  <small>
+                    {{ '{:,}'.format(s.points) }} points
+                    {% if s.joined_at %}&middot; Joined {{ s.joined_at.strftime('%b %d, %Y') }}{% endif %}
+                  </small>
+                </div>
+                <span class="status {{ 'approved' if is_active else 'dropped' }}">{{ 'Active' if is_active else 'Dropped' }}</span>
+
+                {% if is_active %}
+                  <form action="/admin/drivers/{{ driver.driver_id }}/sponsors/{{ s.sponsor_id }}/drop" method="POST"
+                        class="drop-form" onsubmit="return confirm('Drop this driver from this sponsor? They will be sent an alert.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <label for="reason-{{ s.sponsor_id }}" class="visually-hidden">Reason for dropping from {{ s.sponsor_name }} (optional)</label>
+                    <input type="text" id="reason-{{ s.sponsor_id }}" name="reason" maxlength="{{ max_reason }}"
+                           placeholder="Reason (optional, shown to the driver)"
+                           value="{{ drop_reason if drop_sponsor_id == s.sponsor_id else '' }}">
+                    <button type="submit" class="button-danger-outline">Drop from sponsor</button>
+                  </form>
+                {% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+            <p class="field-hint">
+              Dropping ends the driver's access to that sponsor's catalog. Their account, points, and history are kept,
+              and they always get an alert they can't turn off.
+            </p>
+          {% else %}
+            <p class="empty-state">This driver hasn't joined any sponsor programs yet.</p>
+          {% endif %}
+        </section>
+      </div>
+
+      <aside class="panel form-aside" aria-labelledby="actions-title">
+        <h2 id="actions-title">Account</h2>
+        <dl class="detail-list">
+          <div><dt>Username</dt><dd>@{{ driver.username }}</dd></div>
+          <div><dt>Email</dt><dd>{% if driver.email %}<a href="mailto:{{ driver.email }}">{{ driver.email }}</a>{% else %}—{% endif %}</dd></div>
+          <div><dt>Status</dt><dd>{{ "Locked (can't log in)" if driver.account_locked else 'Can log in' }}</dd></div>
+        </dl>
+        <div class="action-stack">
+          {% if not driver.account_locked %}
+            <form action="/admin/drivers/{{ driver.driver_id }}/assume" method="POST">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="button-link button-full">{{ icon('eye', 18) }} View as driver</button>
+            </form>
+          {% endif %}
+          <a href="/admin/users/{{ driver.user_id }}/reset-password" class="button-ghost button-ghost-full">{{ icon('lock', 16) }} Reset password</a>
+        </div>
+      </aside>
+
+    </div>
+
+    <p><a href="/admin/drivers" class="back-link">{{ icon('arrow-left', 16) }} Back to drivers</a></p>
+
+  </main>
+</div>
+</body>
+</html>
