@@ -685,18 +685,26 @@ def assume_driver(driver_id):
 
 
 @admin_bp.route('/admin/stop-assuming', methods=['POST'])
+@login_required
 def stop_assuming():
     check_csrf()
-    admin = session.pop('impersonator', None)
-    if not admin:
+
+    original_user = session.get('impersonator')
+
+    if not original_user:
         return redirect('/dashboard')
 
-    session['user_id'] = admin['user_id']
-    session['username'] = admin['username']
-    session['user_type'] = admin['user_type']
-    session['auth_version'] = admin.get('auth_version')
-    return redirect('/admin/drivers')
+    session.clear()
 
+    session['user_id'] = original_user['user_id']
+    session['username'] = original_user['username']
+    session['user_type'] = original_user['user_type']
+    session['auth_version'] = original_user['auth_version']
+
+    if original_user['user_type'] == 'Sponsor':
+        return redirect('/sponsor/drivers')
+
+    return redirect('/admin/drivers')
 
 @admin_bp.route('/admin/users/<int:user_id>/reset-password', methods=['GET', 'POST'])
 @login_required
