@@ -8,6 +8,12 @@ class AccountValidationError(ValueError):
     pass
 
 
+# Admin accounts are the most privileged, so their passwords must be longer than everyone else's.
+# Only enforced when a password is set or changed, so existing admin passwords still log in.
+MIN_PASSWORD_LENGTH = 8
+ADMIN_MIN_PASSWORD_LENGTH = 16
+
+
 # Name and email rules, shared by account creation and by sponsors editing a driver's info
 def validate_name_and_email(data):
     if not all(1 <= len(data.get(k, '')) <= 50 for k in ('first_name','last_name')):
@@ -24,8 +30,11 @@ def validate_account(data, role):
         raise AccountValidationError('Username must be 3–50 letters, numbers, periods, underscores, or hyphens.')
     validate_name_and_email(data)
     password = data.get('password', '')
-    if not 8 <= len(password) <= 128:
-        raise AccountValidationError('Password must be 8–128 characters.')
+    min_length = ADMIN_MIN_PASSWORD_LENGTH if role == 'Admin' else MIN_PASSWORD_LENGTH
+    if not min_length <= len(password) <= 128:
+        if role == 'Admin':
+            raise AccountValidationError(f'Admin passwords must be {min_length}–128 characters.')
+        raise AccountValidationError(f'Password must be {min_length}–128 characters.')
     if not any(c.isupper() for c in password):
         raise AccountValidationError('Password must contain at least 1 uppercase letter.')
     if not any(c.isdigit() for c in password):

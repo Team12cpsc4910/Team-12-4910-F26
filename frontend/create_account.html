@@ -175,19 +175,28 @@
 
         <script>
           const passwordInput = document.getElementById('password');
+          const lengthItem = document.getElementById('req-length');
+          const roleField = document.getElementById('role');
+          // Admin accounts need 16+ characters; everyone else needs 8+
+          const minLength = () => (roleField && roleField.value === 'Admin' ? 16 : 8);
           const checks = [
-            [document.getElementById('req-length'), val => val.length >= 8],
+            [lengthItem, val => val.length >= minLength()],
             [document.getElementById('req-upper'), val => /[A-Z]/.test(val)],
             [document.getElementById('req-number'), val => /[0-9]/.test(val)],
           ];
 
-          passwordInput.addEventListener('input', function () {
+          function updatePasswordChecks() {
+            lengthItem.textContent = 'At least ' + minLength() + ' characters';
             for (const [item, passes] of checks) {
               const ok = passes(passwordInput.value);
               item.classList.toggle('valid', ok);
               item.classList.toggle('invalid', !ok);
             }
-          });
+          }
+
+          passwordInput.addEventListener('input', updatePasswordChecks);
+          if (roleField) roleField.addEventListener('change', updatePasswordChecks);
+          updatePasswordChecks();
         </script>
 
         {% if admin_mode %}

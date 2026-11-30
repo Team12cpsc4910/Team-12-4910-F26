@@ -24,6 +24,7 @@ from werkzeug.security import (
 from database import get_db_connection
 from security import check_csrf
 from routes.admin import validate_new_password, AdminError
+from accounts import ADMIN_MIN_PASSWORD_LENGTH
 
 
 recovery_bp = Blueprint('recovery', __name__)
@@ -234,7 +235,8 @@ def reset_password():
                         cur.execute("""
                             SELECT user_id,
                                    account_locked,
-                                   password_hash
+                                   password_hash,
+                                   user_type
                             FROM UserAccount
                             WHERE user_id = %s
                             FOR UPDATE
@@ -264,6 +266,15 @@ def reset_password():
                         error = (
                             'This reset link is invalid or expired. '
                             'Request a new one.'
+                        )
+
+                    elif (
+                        user['user_type'].lower() == 'admin'
+                        and len(password) < ADMIN_MIN_PASSWORD_LENGTH
+                    ):
+                        error = (
+                            'Admin passwords must be at least '
+                            f'{ADMIN_MIN_PASSWORD_LENGTH} characters.'
                         )
 
                     elif check_password_hash(

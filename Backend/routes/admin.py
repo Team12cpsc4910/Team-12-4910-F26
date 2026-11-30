@@ -7,6 +7,7 @@ from flask import Blueprint, render_template, request, redirect, session, g, abo
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import get_db_connection
+from accounts import MIN_PASSWORD_LENGTH, ADMIN_MIN_PASSWORD_LENGTH
 from routes.applications import get_sponsors
 from security import login_required, check_csrf
 from db_procs import call_proc
@@ -256,9 +257,12 @@ def update_admin_user(admin_user_id, values):
     finally:
         conn.close()
 
-def validate_new_password(new_password, confirm_password):
-    if not 8 <= len(new_password) <= 128:
-        raise AdminError('Password must be 8–128 characters.')
+def validate_new_password(new_password, confirm_password, user_type=None):
+    if user_type and user_type.lower() == 'admin':
+        if not ADMIN_MIN_PASSWORD_LENGTH <= len(new_password) <= 128:
+            raise AdminError(f'Admin passwords must be {ADMIN_MIN_PASSWORD_LENGTH}–128 characters.')
+    elif not MIN_PASSWORD_LENGTH <= len(new_password) <= 128:
+        raise AdminError(f'Password must be {MIN_PASSWORD_LENGTH}–128 characters.')
     if not any(c.isupper() for c in new_password):
         raise AdminError('Password must contain at least 1 uppercase letter.')
     if not any(c.isdigit() for c in new_password):
@@ -273,10 +277,11 @@ def change_own_password(user_id, current_password, new_password, confirm_passwor
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute('SELECT password_hash FROM UserAccount WHERE user_id = %s', (user_id,))
+            cur.execute('SELECT password_hash, user_type FROM UserAccount WHERE user_id = %s', (user_id,))
             account = cur.fetchone()
             if not account or not check_password_hash(account['password_hash'], current_password):
                 raise AdminError('Your current password is incorrect.')
+            validate_new_password(new_password, confirm_password, account['user_type'])
             if check_password_hash(account['password_hash'], new_password):
                 raise AdminError('Your new password must be different from your current password.')
 
