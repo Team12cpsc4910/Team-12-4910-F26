@@ -135,8 +135,7 @@ def sponsor_assume_driver(driver_id):
                       FROM DriverSponsor other
                       WHERE other.driver_id = d.driver_id
                         AND other.sponsor_id != ds.sponsor_id
-                  )
-            """, (driver_id, sponsor_id))
+                        AND other.status = 'Active'
 
             driver = cur.fetchone()
 
