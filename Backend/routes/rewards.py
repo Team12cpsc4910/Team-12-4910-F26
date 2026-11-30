@@ -125,7 +125,10 @@ def redeem_reward(user_id, product_id, request_key, reviewed_cost=None):
                 SELECT product_id, product_name, point_cost, (COALESCE(availability, FALSE) AND api_available) AS availability
                 FROM ProductCatalog
                 WHERE product_id = %s AND sponsor_id = %s
-                  AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
+                  AND catalog_enabled = TRUE
+                  AND content_rating IN ('G', 'PG')
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
                 FOR UPDATE
             """, (product_id, driver['sponsor_id']))
             product = cur.fetchone()
@@ -217,6 +220,8 @@ def driver_order(redemption_id):
                       AND p.product_id != r.product_id
                      AND p.availability = TRUE
                      AND p.api_available = TRUE
+                     AND p.ggdeals_slug IS NOT NULL
+                     AND p.ggdeals_slug != ''
                       AND p.catalog_enabled = TRUE
                       AND p.content_rating IN ('G', 'PG')
                       AND p.point_cost > 0
@@ -407,6 +412,8 @@ def update_redemption(redemption_id):
                   AND sponsor_id = %s
                   AND catalog_enabled = TRUE
                   AND content_rating IN ('G', 'PG')
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
                 FOR UPDATE
             """, (product_id, order['sponsor_id']))
 
@@ -721,6 +728,8 @@ def driver_catalog():
                     SELECT DISTINCT category FROM ProductCatalog
                     WHERE sponsor_id = %s AND catalog_enabled = TRUE
                       AND content_rating IN ('G', 'PG')
+                      AND ggdeals_slug IS NOT NULL
+                      AND ggdeals_slug != ''
                     ORDER BY category
                 """, (driver['sponsor_id'],))
 
@@ -737,6 +746,8 @@ def driver_catalog():
                     FROM ProductCatalog
                     WHERE sponsor_id = %s AND catalog_enabled = TRUE
                       AND content_rating IN ('G', 'PG')
+                      AND ggdeals_slug IS NOT NULL
+                      AND ggdeals_slug != ''
                 """
                 params = [driver['sponsor_id']]
 
@@ -838,6 +849,8 @@ def add_to_cart(product_id):
                 FROM ProductCatalog
                 WHERE product_id = %s AND sponsor_id = %s
                   AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
             """, (product_id, driver['sponsor_id']))
             product = cur.fetchone()
     finally:
@@ -904,6 +917,8 @@ def driver_cart():
                     FROM ProductCatalog
                     WHERE sponsor_id = %s AND product_id IN ({placeholders})
                       AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
+                      AND ggdeals_slug IS NOT NULL
+                      AND ggdeals_slug != ''
                 """, [driver['sponsor_id'], *cart])
                 found = {row['product_id']: row for row in cur.fetchall()}
                 items = [found[i] for i in cart if i in found]
@@ -982,6 +997,8 @@ def redeem_cart(user_id, product_ids, request_key, reviewed_total):
                 WHERE sponsor_id = %s AND product_id IN ({placeholders})
                   AND catalog_enabled = TRUE
                   AND content_rating IN ('G', 'PG')
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
                 ORDER BY product_id FOR UPDATE
             """, [driver['sponsor_id'], *product_ids])
             products = {row['product_id']: row for row in cur.fetchall()}
@@ -1041,6 +1058,8 @@ def driver_cart_checkout():
                     WHERE sponsor_id = %s AND product_id IN ({placeholders})
                       AND catalog_enabled = TRUE
                       AND content_rating IN ('G', 'PG')
+                      AND ggdeals_slug IS NOT NULL
+                      AND ggdeals_slug != ''
                 """, [driver['sponsor_id'], *cart])
                 found = {row['product_id']: row for row in cur.fetchall()}
     finally:
@@ -1114,6 +1133,8 @@ def render_driver_reward(product_id, template):
                 FROM ProductCatalog
                 WHERE product_id = %s AND sponsor_id = %s
                   AND catalog_enabled = TRUE AND content_rating IN ('G', 'PG')
+                  AND ggdeals_slug IS NOT NULL
+                  AND ggdeals_slug != ''
             """, (product_id, driver['sponsor_id']))
             product = cur.fetchone()
     finally:
