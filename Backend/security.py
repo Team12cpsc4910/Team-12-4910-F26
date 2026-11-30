@@ -57,16 +57,44 @@ def load_user():
                     WHERE user_id = %s
                 """, (actor['user_id'],))
 
-                admin = cur.fetchone()
+                original_user = cur.fetchone()
 
                 if (
-                    not admin
-                    or admin['account_locked']
-                    or admin['login_locked']
-                    or admin['auth_version'] != actor.get('auth_version')
-                    or admin['user_type'].lower() != 'admin'
+                    not original_user
+                    or original_user['account_locked']
+                    or original_user['login_locked']
+                    or original_user['auth_version'] != actor.get('auth_version')
+                    or original_user['user_type'] != actor.get('user_type')
+                    or original_user['user_type'] not in ('Admin', 'Sponsor')
                 ):
                     g.user = None
+
+                elif original_user['user_type'] == 'Sponsor':
+                    cur.execute("""
+                        SELECT ds.driver_sponsor_id
+                        FROM SponsorUser su
+                        JOIN DriverSponsor ds
+                            ON su.sponsor_id = ds.sponsor_id
+                        JOIN DriverUser d
+                            ON ds.driver_id = d.driver_id
+                        WHERE su.user_id = %s
+                          AND d.user_id = %s
+                          AND ds.sponsor_id = %s
+                          AND ds.status = 'Active'
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM DriverSponsor other
+                              WHERE other.driver_id = d.driver_id
+                                AND other.sponsor_id != ds.sponsor_id
+                          )
+                    """, (
+                        actor['user_id'],
+                        user_id,
+                        actor.get('sponsor_id')
+                    ))
+
+                    if not cur.fetchone():
+                        g.user = None
         
     finally:
         conn.close()
