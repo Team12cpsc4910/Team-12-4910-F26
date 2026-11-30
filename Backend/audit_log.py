@@ -55,7 +55,11 @@ def audit_events(cur, *, sponsor_id=None, drivers_only=False, category='', start
             SELECT l.`datetime` AS `when`,
                    TRIM(CONCAT_WS(' ', d.first_name, d.last_name)) AS name, u.username,
                    u.user_type AS role, s.sponsor_name,
-                   CONCAT(UPPER(LEFT(a.state, 1)), LOWER(SUBSTRING(a.state, 2))) AS detail,
+                   COALESCE(
+                       CONCAT(UPPER(LEFT(l.new_state, 1)),
+                              LOWER(SUBSTRING(l.new_state, 2))),
+                       'Not recorded'
+                   ) AS detail,
                    l.reason, NULL AS actor
             FROM DriverAppLog l
             JOIN DriverApp a ON a.app_id = l.app_id
