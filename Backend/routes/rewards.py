@@ -956,12 +956,19 @@ def redeem_cart(user_id, product_ids, request_key, reviewed_total):
                 conn.rollback()
                 return [row['redemption_id'] for row in existing]
 
+            if not set(product_ids).issubset(set(cart_ids())):
+                raise RedemptionError(
+                    'Your cart has changed. Please review your cart before checkout.'
+                )
+
             # Only the driver's own sponsor's products; locked in ID order so two
             # checkouts can't deadlock each other
             cur.execute(f"""
                 SELECT product_id, product_name, point_cost, availability
                 FROM ProductCatalog
                 WHERE sponsor_id = %s AND product_id IN ({placeholders})
+                  AND catalog_enabled = TRUE
+                  AND content_rating IN ('G', 'PG')
                 ORDER BY product_id FOR UPDATE
             """, [driver['sponsor_id'], *product_ids])
             products = {row['product_id']: row for row in cur.fetchall()}
@@ -1019,6 +1026,8 @@ def driver_cart_checkout():
                            availability AS available
                     FROM ProductCatalog
                     WHERE sponsor_id = %s AND product_id IN ({placeholders})
+                      AND catalog_enabled = TRUE
+                      AND content_rating IN ('G', 'PG')
                 """, [driver['sponsor_id'], *cart])
                 found = {row['product_id']: row for row in cur.fetchall()}
     finally:
