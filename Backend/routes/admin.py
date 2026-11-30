@@ -510,7 +510,8 @@ def admin_sponsor_user(sponsor_user_id):
     if not sponsor_user:
         abort(404)
     return render_template('admin_sponsor_user.html', sponsor_user=sponsor_user,
-                           updated=request.args.get('updated') == '1')
+                           updated=request.args.get('updated') == '1',
+                           locked=request.args.get('locked') == '1')
 
 
 @admin_bp.route('/admin/sponsor-users/<int:sponsor_user_id>/edit', methods=['GET', 'POST'])
@@ -690,6 +691,47 @@ def assume_driver(driver_id):
     return redirect('/dashboard')
 
 
+# Assume a sponsor user: the admin sees the site exactly as that sponsor user does until they
+# choose "Return to Admin". Locked accounts can't be assumed, and you can't assume from inside
+# another assumed identity.
+@admin_bp.route('/admin/sponsor-users/<int:sponsor_user_id>/assume', methods=['POST'])
+@login_required
+def assume_sponsor_user(sponsor_user_id):
+    if session.get('impersonator'):
+        abort(403)
+    require_admin()
+    check_csrf()
+
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT u.user_id, u.username, u.user_type, u.account_locked, u.login_locked, u.auth_version
+                FROM SponsorUser su
+                JOIN UserAccount u ON su.user_id = u.user_id
+                WHERE su.sponsor_user_id = %s
+            """, (sponsor_user_id,))
+            sponsor_user = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not sponsor_user:
+        abort(404)
+    if sponsor_user['account_locked'] or sponsor_user['login_locked']:
+        return redirect(f'/admin/sponsor-users/{sponsor_user_id}?locked=1')
+
+    session['impersonator'] = {'user_id': g.user['user_id'],
+                               'username': g.user['username'],
+                               'user_type': g.user['user_type'],
+                               'auth_version': g.user['auth_version'],
+                               'return_to': f'/admin/sponsor-users/{sponsor_user_id}'}
+    session['user_id'] = sponsor_user['user_id']
+    session['username'] = sponsor_user['username']
+    session['user_type'] = sponsor_user['user_type']
+    session['auth_version'] = sponsor_user['auth_version']
+    return redirect('/dashboard')
+
+
 @admin_bp.route('/admin/stop-assuming', methods=['POST'])
 @login_required
 def stop_assuming():
@@ -706,6 +748,10 @@ def stop_assuming():
     session['username'] = original_user['username']
     session['user_type'] = original_user['user_type']
     session['auth_version'] = original_user['auth_version']
+
+    # Send the admin back to the sponsor user they were viewing as
+    if original_user.get('return_to'):
+        return redirect(original_user['return_to'])
 
     if original_user['user_type'] == 'Sponsor':
         return redirect('/sponsor/drivers')

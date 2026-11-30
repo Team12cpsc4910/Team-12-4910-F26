@@ -154,6 +154,19 @@
   </div>
 </header>
 
+{# Admin viewing as a sponsor user: a banner on every sponsor page with the way back #}
+{% if session.get('impersonator') and role == 'Sponsor' and session['impersonator']['user_type'] == 'Admin' %}
+<div class="page impersonation-bar">
+  <div class="notice notice-info" role="status">
+    <span>Viewing as sponsor user <strong>{{ username }}</strong> (signed in as admin {{ session['impersonator']['username'] }}).</span>
+    <form action="/admin/stop-assuming" method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="button-small">Return to Admin</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
 <script>
   // Close every dropdown (account menu, sponsor switcher) on outside click or Escape
   (function () {

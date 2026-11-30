@@ -42,6 +42,10 @@
       </div>
     </section>
 
+    {% if locked %}
+      <div class="notice notice-error notice-with-icon" role="alert">{{ icon('lock', 18) }}<span>This account is locked, so you can't view as this sponsor user. Unlock it from Edit details first.</span></div>
+    {% endif %}
+
     {% if updated %}
       <div class="notice notice-success notice-with-icon" role="status">{{ icon('check', 18) }}<span>Sponsor user updated.</span></div>
     {% endif %}
@@ -73,6 +77,10 @@
         <div class="action-stack">
           <a href="/admin/sponsor-users/{{ user.sponsor_user_id }}/edit" class="button-link">{{ icon('user', 18) }} Edit details</a>
           <a href="/admin/users/{{ user.user_id }}/reset-password" class="button-ghost button-ghost-full">{{ icon('lock', 16) }} Reset password</a>
+          <form action="/admin/sponsor-users/{{ user.sponsor_user_id }}/assume" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="button-ghost button-ghost-full"{% if user.account_locked or user.login_locked %} disabled title="Locked accounts can't be assumed"{% endif %}>{{ icon('eye', 16) }} View as this sponsor user</button>
+          </form>
         </div>
         <p class="field-hint">Lock or unlock the account from Edit details.</p>
       </aside>

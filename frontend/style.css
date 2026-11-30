@@ -1417,6 +1417,42 @@ button.button-small {
   letter-spacing: 0;
 }
 
+/* Admin "viewing as sponsor user" banner, shown under the header on every sponsor page */
+.page.impersonation-bar {
+  padding-bottom: 0;
+}
+
+.impersonation-bar .notice {
+  margin: 0;
+}
+
+/* "View as this sponsor user" is a <button> in a form, styled like the ghost links beside it */
+.action-stack form {
+  margin: 0;
+}
+
+.action-stack button.button-ghost {
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #4ade80;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.action-stack button.button-ghost:hover:not(:disabled) {
+  color: #0b1220;
+  background: #00e676;
+  box-shadow: none;
+  transform: none;
+}
+
+.action-stack button.button-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* Inline messages (flash messages, admin "viewing as" banner) */
 .notice {
   display: flex;
