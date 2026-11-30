@@ -32,7 +32,6 @@
       </div>
       <div class="heading-actions">
         <a href="/sponsor/games" class="button-ghost">{{ icon('search', 16) }} Find games</a>
-        <a href="#add-reward" class="button-link button-inline">{{ icon('gift', 18) }} Add reward</a>
       </div>
     </section>
 
@@ -235,89 +234,11 @@
           {% if filtered %}
             No rewards match your filters. <a href="/dashboard#catalog">Clear filters</a>
           {% else %}
-            Your catalog is empty. <a href="#add-reward">Add a reward</a> or <a href="/sponsor/games">find games with GG.deals</a>.
+            Your catalog is empty. <a href="/sponsor/games">Find games with GG.deals</a>.
           {% endif %}
         </p>
       {% endif %}
     </section>
-
-    <!-- Adding rewards -->
-    <div class="form-layout dash-section">
-
-      <section class="panel form-card" id="add-reward" aria-labelledby="add-title">
-        <div class="panel-heading">
-          <h2 id="add-title">{{ icon('gift', 20) }} Add a reward</h2>
-        </div>
-
-        <form method="POST" action="/sponsor/catalog">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-          <div class="form-row">
-            <div class="form-group">
-              <label for="new-name">Reward name</label>
-              <input type="text" id="new-name" name="product_name" maxlength="100" required>
-            </div>
-            <div class="form-group">
-              <label for="new-points">Point cost</label>
-              <input type="number" id="new-points" name="point_cost" min="1" max="1000000" required>
-            </div>
-          </div>
-
-          <div class="form-row">
-            <div class="form-group">
-              <label for="new-category">Category</label>
-              <select id="new-category" name="category" required>
-                {% for cat in categories %}<option value="{{ cat }}">{{ cat }}</option>{% endfor %}
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="new-rating">Content rating</label>
-              <select id="new-rating" name="content_rating" required aria-describedby="rating-hint">
-                <option value="" selected disabled>Choose a rating</option>
-                <option value="G">G</option>
-                <option value="PG">PG</option>
-              </select>
-            </div>
-          </div>
-
-          <p id="rating-hint" class="field-hint">
-            Only G or PG rewards can be offered. These are your own classifications, not ratings confirmed by GG.deals,
-            so check age suitability yourself.
-          </p>
-
-          <label class="check-label check-row">
-            <input type="checkbox" name="auto_managed" checked> Apply my automatic catalog rules
-          </label>
-
-          <div class="form-actions">
-            <button type="submit">{{ icon('gift', 18) }} Add reward</button>
-          </div>
-        </form>
-      </section>
-
-      <aside class="panel form-aside" aria-labelledby="grow-title">
-        <h2 id="grow-title">Grow your catalog</h2>
-        <ul class="link-list">
-          <li>
-            <a href="/sponsor/games">
-              <span class="app-icon is-approved">{{ icon('search', 18) }}</span>
-              <span><strong>Find games</strong><small>Search GG.deals and add games with their retail price.</small></span>
-            </a>
-          </li>
-          <li>
-            <a href="/sponsor/catalog/rules">
-              <span class="app-icon">{{ icon('list', 18) }}</span>
-              <span><strong>Automatic rules</strong><small>Limit which rewards drivers see by points and category.</small></span>
-            </a>
-          </li>
-        </ul>
-        <p class="attribution">
-          Game titles and retail price data provided by
-          <a href="https://gg.deals/" target="_blank" rel="noopener noreferrer">GG.deals</a>.
-        </p>
-      </aside>
-
-    </div>
 
   </main>
 </div>
