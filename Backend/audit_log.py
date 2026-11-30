@@ -115,6 +115,27 @@ def audit_events(cur, *, sponsor_id=None, drivers_only=False, category='', start
         """ + DATE_FILTER.format(col='la.`datetime`'), (*scope_params, *dates))
         events += [{**row, 'category': 'logins'} for row in cur.fetchall()]
 
+        # Unknown username attempts are visible only in unfiltered admin reports.
+        if sponsor_id is None and not drivers_only:
+            cur.execute("""
+                SELECT la.`datetime` AS `when`,
+                       'Unknown user' AS name,
+                       COALESCE(la.attempted_username, 'Unknown') AS username,
+                       'Unknown' AS role,
+                       NULL AS sponsor_name,
+                       la.status AS detail,
+                       'Username does not exist' AS reason,
+                       NULL AS actor
+                FROM LoginAttemptLog la
+                WHERE la.user_id IS NULL
+                  AND la.attempted_username IS NOT NULL
+            """ + DATE_FILTER.format(col='la.`datetime`'), dates)
+
+            events += [
+                {**row, 'category': 'logins'}
+                for row in cur.fetchall()
+            ]
+
     events.sort(key=lambda e: e['when'], reverse=True)
     return events
 
