@@ -12,6 +12,7 @@ from routes.rewards import rewards_bp, redemption_key, cart_count
 from routes.admin import admin_bp
 from routes.recovery import recovery_bp
 from routes.alerts import alerts_bp, unread_alert_count
+from routes.sponsor_reports import sponsor_reports_bp
 
 app = Flask(__name__, template_folder='../frontend', static_folder='../frontend')
 
@@ -43,6 +44,7 @@ app.register_blueprint(company_bp)
 app.register_blueprint(rewards_bp)
 app.register_blueprint(admin_bp)
 app.register_blueprint(alerts_bp)
+app.register_blueprint(sponsor_reports_bp)
 
 
 @app.context_processor

@@ -180,16 +180,9 @@ def get_sponsor_point_report(username):
 @auth_bp.route('/sponsor/point-report/download')
 @login_required
 def sponsor_point_report_csv():
+    # The point report moved to the sponsor Reports page, which has driver and date filters
     require_role('Sponsor')
-    rows = [[f"{r['first_name']} {r['last_name']}", r['datetime'], r['points_change'], r['changed_by'], r['reason']]
-            for r in get_sponsor_point_report(g.user['username'])]
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(['Driver', 'Date', 'Change', 'Changed By', 'Reason'])
-    writer.writerows([[csv_safe(value) for value in row] for row in rows])
-    return Response(output.getvalue(), mimetype='text/csv',
-                    headers={'Content-Disposition': 'attachment; filename=driver-point-report.csv'})
+    return redirect('/sponsor/reports/points.csv')
 
 
 @auth_bp.route('/dashboard')

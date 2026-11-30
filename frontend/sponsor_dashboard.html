@@ -73,7 +73,7 @@
         <strong class="stat-value">{{ needs_rating | length }}</strong>
         <span class="stat-link">{{ 'Hidden until rated' if needs_rating else 'All rewards rated' }}</span>
       </div>
-      <a class="stat-card" href="#point-report">
+      <a class="stat-card" href="/sponsor/reports/points">
         <span class="stat-icon">{{ icon('activity', 22) }}</span>
         <span class="stat-label">Point changes</span>
         <strong class="stat-value">{{ '{:,}'.format(report | length) }}</strong>
@@ -316,49 +316,6 @@
       </aside>
 
     </div>
-
-    <!-- Driver point report -->
-    <section class="panel dash-section" id="point-report" aria-labelledby="report-title">
-      <div class="panel-heading">
-        <h2 id="report-title">{{ icon('activity', 20) }} Driver point report</h2>
-        {% if report %}
-          <a href="/sponsor/point-report/download" class="button-ghost">{{ icon('file', 16) }} Download CSV</a>
-        {% endif %}
-      </div>
-      <p class="panel-intro">
-        Every point change for your drivers, newest first. Changes not made by a sponsor user, such as reward orders, show as Unknown.
-      </p>
-
-      {% if report %}
-      <div class="table-scroll">
-        <table class="catalog-table report-table">
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Driver</th>
-              <th class="num">Change</th>
-              <th>Changed by</th>
-              <th>Reason</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for row in report %}
-            <tr>
-              <td class="date">{{ row.datetime.strftime('%b %d, %Y %I:%M %p') }}</td>
-              <td>{{ row.first_name }} {{ row.last_name }}</td>
-              <td class="num {{ 'points-up' if row.points_change > 0 else 'points-down' }}">{{ '+' if row.points_change > 0 }}{{ '{:,}'.format(row.points_change) }}</td>
-              <td>{{ row.changed_by }}</td>
-              <td>{{ row.reason }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <p class="results-bar">{{ report | length }} point change{{ 's' if report | length != 1 }}</p>
-      {% else %}
-        <p class="empty-state">No point changes for your drivers yet.</p>
-      {% endif %}
-    </section>
 
   </main>
 </div>
