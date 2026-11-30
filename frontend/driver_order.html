@@ -19,6 +19,7 @@
 {%- endmacro %}
 
 {% set fulfilled = order.status == 'Fulfilled' %}
+{% set cancelled = order.status == 'Cancelled' %}
 {% set sponsor = order.sponsor_name or 'Your sponsor' %}
 
 <div class="page">
@@ -78,24 +79,55 @@
 
                     <ol class="timeline">
                         <li class="done">
-                            <span class="timeline-dot">{{ icon('check', 14) }}</span>
+                            <span class="timeline-dot">
+                                {{ icon('check', 14) }}
+                            </span>
                             <div>
                                 <strong>Order placed</strong>
                                 <small>
-                                    {% if order.redeemed_at %}{{ when(order.redeemed_at) }} &middot; {% endif %}
-                                    {{ '{:,}'.format(order.points_spent) }} points deducted
+                                    {{ when(order.redeemed_at) }}
+                                    &middot;
+                                    {{ '{:,}'.format(order.points_spent) }}
+                                    points deducted
                                 </small>
                             </div>
                         </li>
-                        <li class="{{ 'done' if fulfilled else 'current' }}"{% if not fulfilled %} aria-current="step"{% endif %}>
-                            <span class="timeline-dot">{{ icon('check', 14) if fulfilled else icon('package', 14) }}</span>
+                    
+                        {% if cancelled %}
+                    
+                        <li class="current">
+                            <span class="timeline-dot"></span>
                             <div>
-                                <strong>{{ 'Received by ' ~ sponsor if fulfilled else 'Waiting for ' ~ sponsor }}</strong>
-                                <small>{{ 'Your sponsor received the order.' if fulfilled else 'Your sponsor is preparing your reward.' }}</small>
+                                <strong>Order cancelled</strong>
+                                <small>
+                                    {{ '{:,}'.format(order.points_spent) }}
+                                    points refunded to your account.
+                                </small>
                             </div>
                         </li>
-                        <li class="{{ 'done' if fulfilled else '' }}"{% if fulfilled %} aria-current="step"{% endif %}>
-                            <span class="timeline-dot">{{ icon('badge-check', 14) if fulfilled else '' }}</span>
+                    
+                        {% else %}
+                    
+                        <li class="{{ 'done' if fulfilled else 'current' }}">
+                            <span class="timeline-dot">
+                                {{ icon('check', 14) if fulfilled else icon('package', 14) }}
+                            </span>
+                            <div>
+                                <strong>
+                                    {{ 'Received by ' ~ sponsor if fulfilled
+                                       else 'Waiting for ' ~ sponsor }}
+                                </strong>
+                                <small>
+                                    {{ 'Your sponsor received the order.' if fulfilled
+                                       else 'Your sponsor is preparing your reward.' }}
+                                </small>
+                            </div>
+                        </li>
+                    
+                        <li class="{{ 'done' if fulfilled else '' }}">
+                            <span class="timeline-dot">
+                                {{ icon('badge-check', 14) if fulfilled else '' }}
+                            </span>
                             <div>
                                 <strong>Fulfilled</strong>
                                 <small>
@@ -104,11 +136,13 @@
                                     {% elif fulfilled %}
                                         Your reward has been delivered.
                                     {% else %}
-                                        Not yet. This page updates when {{ sponsor }} marks it fulfilled.
+                                        Not yet fulfilled.
                                     {% endif %}
                                 </small>
                             </div>
                         </li>
+                    
+                        {% endif %}
                     </ol>
                 </section>
 
@@ -125,7 +159,23 @@
                     <div><dt>Sponsor</dt><dd>{{ sponsor }}</dd></div>
                     <div class="summary-total"><dt>Points spent</dt><dd>{{ '{:,}'.format(order.points_spent) }} points</dd></div>
                 </dl>
-
+                {% if order.status == 'Requested' %}
+                    <form method="POST"
+                          action="/driver/orders/{{ order.redemption_id }}/cancel"
+                          onsubmit="return confirm('Cancel this order and refund your points?');">
+                
+                        <input type="hidden"
+                               name="csrf_token"
+                               value="{{ csrf_token() }}">
+                
+                        <button type="submit"
+                                class="button-link"
+                                style="background-color: #b91c1c; color: white; width: 100%;">
+                            Cancel Order
+                        </button>
+                    </form>
+                {% endif %}
+                
                 <a href="/dashboard#orders" class="button-link">{{ icon('list', 18) }} All my orders</a>
                 <a href="/driver/catalog" class="back-link">{{ icon('gift', 16) }} Browse more rewards</a>
             </aside>
