@@ -1,11 +1,11 @@
 import pymysql
-from flask import Blueprint, render_template, request, session, redirect, abort
+from flask import Blueprint, render_template, request, session, redirect, abort, g
 
 from accounts import create_account, validate_name_and_email, AccountValidationError
 from database import get_db_connection
 from db_procs import call_proc
 from routes.applications import is_sponsor_session, find_sponsor_id
-from security import check_csrf
+from security import check_csrf, login_required
 
 drivers_bp = Blueprint('drivers', __name__)
 
@@ -95,6 +95,79 @@ def get_sponsor_driver(username, driver_id):
             return driver, cur.fetchall()
     finally:
         conn.close()
+
+@drivers_bp.post('/sponsor/drivers/<int:driver_id>/assume')
+@login_required
+def sponsor_assume_driver(driver_id):
+    check_csrf()
+
+    if g.user['user_type'] != 'Sponsor':
+        abort(403)
+
+    if session.get('impersonator'):
+        abort(403)
+
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cur:
+            sponsor_id = find_sponsor_id(
+                cur, g.user['username']
+            )
+
+            if not sponsor_id:
+                abort(403)
+
+            cur.execute("""
+                SELECT u.user_id, u.username,
+                       u.user_type, u.account_locked,
+                       u.login_locked, u.auth_version
+                FROM DriverUser d
+                JOIN UserAccount u
+                    ON d.user_id = u.user_id
+                JOIN DriverSponsor ds
+                    ON d.driver_id = ds.driver_id
+                WHERE d.driver_id = %s
+                  AND ds.sponsor_id = %s
+                  AND ds.status = 'Active'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM DriverSponsor other
+                      WHERE other.driver_id = d.driver_id
+                        AND other.sponsor_id != ds.sponsor_id
+                  )
+            """, (driver_id, sponsor_id))
+
+            driver = cur.fetchone()
+
+    finally:
+        conn.close()
+
+    if not driver:
+        abort(403)
+
+    if driver['account_locked'] or driver['login_locked']:
+        abort(403)
+
+    session['impersonator'] = {
+        'user_id': g.user['user_id'],
+        'username': g.user['username'],
+        'user_type': g.user['user_type'],
+        'auth_version': g.user['auth_version'],
+        'sponsor_id': sponsor_id
+    }
+
+    session['user_id'] = driver['user_id']
+    session['username'] = driver['username']
+    session['user_type'] = driver['user_type']
+    session['auth_version'] = driver['auth_version']
+    session['active_sponsor_id'] = sponsor_id
+
+    session.pop('cart', None)
+    session.pop('_csrf_token', None)
+
+    return redirect('/dashboard')
+
 
 
 @drivers_bp.route('/sponsor/drivers')
