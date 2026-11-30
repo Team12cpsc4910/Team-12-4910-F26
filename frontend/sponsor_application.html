@@ -79,6 +79,17 @@
           <form action="/sponsor/applications/{{ application.app_id }}/approve" method="POST"
                 onsubmit="return confirm('Approve this driver? They will join your program and can start earning points.');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          
+            <div class="form-group">
+              <label for="approval-reason">Reason for approving</label>
+              <textarea id="approval-reason"
+                        name="approval_reason"
+                        rows="4"
+                        maxlength="255"
+                        placeholder="Enter your reason for approving this driver."
+                        required></textarea>
+            </div>
+          
             <button type="submit" class="button-full">{{ icon('check', 18) }} Approve</button>
           </form>
           <p class="field-hint">Approving adds the driver to your program and opens your rewards catalog to them.</p>
@@ -120,7 +131,7 @@
               <small>{{ when(application.decided) }}</small>
             </div>
           </div>
-          {% if state == 'rejected' and application.decision_reason %}
+          {% if state in ('approved', 'rejected') and application.decision_reason %}
             <p class="app-reason"><span>Reason:</span> {{ application.decision_reason }}</p>
           {% endif %}
           {% if state == 'approved' %}
