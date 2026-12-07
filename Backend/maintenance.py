@@ -1,12 +1,13 @@
 import logging
 import os
+import sys
 
 from database import get_db_connection
 from routes.rewards import refresh_catalog
 from fulfillment import submit_order, FulfillmentError
 
 
-def run():
+def run(catalog_only=False):
 
     conn = get_db_connection()
 
@@ -39,14 +40,22 @@ def run():
     for sponsor in sponsors:
 
         try:
-            refresh_catalog(sponsor['sponsor_id'])
+            updated = refresh_catalog(sponsor['sponsor_id'])
+
+            logging.info(
+                'Catalog refresh completed for sponsor %s: %s rows changed',
+                sponsor['sponsor_id'],
+                updated
+            )
 
         except Exception:
             logging.error(
                 'Catalog refresh failed for sponsor %s',
                 sponsor['sponsor_id']
             )
-
+    if catalog_only:
+        return
+        
     if (
         os.getenv('FULFILLMENT_URL')
         and os.getenv('FULFILLMENT_TOKEN')
@@ -71,4 +80,9 @@ def run():
 
 
 if __name__ == '__main__':
-    run()
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s %(levelname)s %(message)s'
+    )
+
+    run(catalog_only='--catalog-only' in sys.argv)
