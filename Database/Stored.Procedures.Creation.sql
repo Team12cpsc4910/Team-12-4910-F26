@@ -96,7 +96,7 @@ CREATE PROCEDURE CreateSponsor(
 )
 BEGIN
     INSERT INTO Sponsor (sponsor_name, point_value)
-    VALUES (param_sponsor_name, IFNULL(param_point_value, 0));
+    VALUES (param_sponsor_name, IFNULL(param_point_value, 0.01));
     SET param_sponsor_id = LAST_INSERT_ID();
 END //
 
@@ -104,7 +104,7 @@ END //
 DROP PROCEDURE IF EXISTS CreateLoginLog //
 CREATE PROCEDURE CreateLoginLog(
     IN param_user_id INT,
-    IN param_status  VARCHAR(30)
+    IN param_status  VARCHAR(20)
 )
 BEGIN
     INSERT INTO LoginAttemptLog (user_id, status)
@@ -205,6 +205,7 @@ DROP PROCEDURE IF EXISTS EnrollDriverWithSponsor //
 CREATE PROCEDURE EnrollDriverWithSponsor(
     IN  param_app_id          INT,
     IN  param_sponsor_user_id INT,
+    IN  param_reason          VARCHAR(255),
     OUT param_success         BOOLEAN
 )
 sp_exit: BEGIN
@@ -233,11 +234,61 @@ sp_exit: BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = val_msg;
     END IF;
 
-    UPDATE DriverApp SET state = 'approved' WHERE app_id = param_app_id;
+    IF param_reason IS NULL OR TRIM(param_reason) = '' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'An approval reason is required.';
+    END IF;
 
-    INSERT INTO DriverSponsor (driver_id, sponsor_id, points, status)
-    VALUES (val_driver_id, val_sponsor_id, 0, 'Active')
-    ON DUPLICATE KEY UPDATE status = 'Active';
+    SELECT driver_id INTO val_driver_id
+    FROM DriverUser
+    WHERE driver_id = val_driver_id
+    FOR UPDATE;
+
+    IF EXISTS (
+        SELECT 1
+        FROM DriverSponsor
+        WHERE driver_id = val_driver_id
+          AND sponsor_id <> val_sponsor_id
+          AND status = 'Active'
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT =
+            'This driver already has an active sponsor.';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM DriverSponsor
+        WHERE driver_id = val_driver_id
+          AND sponsor_id = val_sponsor_id
+    ) THEN
+
+        UPDATE DriverSponsor
+        SET status = 'Active'
+        WHERE driver_id = val_driver_id
+          AND sponsor_id = val_sponsor_id;
+
+    ELSE
+
+        INSERT INTO DriverSponsor (
+            driver_id,
+            sponsor_id,
+            points,
+            status
+        )
+        VALUES (
+            val_driver_id,
+            val_sponsor_id,
+            0,
+            'Active'
+        );
+
+    END IF;
+
+    UPDATE DriverApp
+    SET state = 'approved',
+        decision_reason = TRIM(param_reason)
+    WHERE app_id = param_app_id;
 
     UPDATE DriverUser SET application_status = 'Approved'
     WHERE driver_id = val_driver_id;
@@ -257,7 +308,6 @@ sp_exit: BEGIN
     DECLARE val_sponsor_id INT;
     DECLARE val_driver_id  INT;
     DECLARE val_state      VARCHAR(20);
-    DECLARE val_log_id     BIGINT;
     DECLARE val_msg        VARCHAR(255);
 
     SET param_success = FALSE;
@@ -280,18 +330,15 @@ sp_exit: BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = val_msg;
     END IF;
 
-    UPDATE DriverApp SET state = 'rejected' WHERE app_id = param_app_id;
-
-    SELECT app_log_id INTO val_log_id
-    FROM DriverAppLog
-    WHERE app_id = param_app_id AND reason = 'App updated'
-    ORDER BY app_log_id DESC LIMIT 1;
-
-    IF val_log_id IS NOT NULL THEN
-        UPDATE DriverAppLog SET reason = param_reason WHERE app_log_id = val_log_id;
-    ELSE
-        INSERT INTO DriverAppLog (app_id, reason) VALUES (param_app_id, param_reason);
+    IF param_reason IS NULL OR TRIM(param_reason) = '' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'A rejection reason is required.';
     END IF;
+
+    UPDATE DriverApp
+    SET state = 'rejected',
+        decision_reason = TRIM(param_reason)
+    WHERE app_id = param_app_id;
 
     IF NOT EXISTS (SELECT 1 FROM DriverApp
                    WHERE driver_id = val_driver_id AND LOWER(state) = 'pending') THEN
@@ -400,6 +447,21 @@ sp_exit: BEGIN
         WHERE driver_id = param_driver_id
           AND application_status = 'Approved';
     END IF;
+    INSERT INTO DriverNotification (
+        driver_id,
+        type,
+        message
+    )
+    SELECT
+        param_driver_id,
+        'status',
+        LEFT(CONCAT(
+            'You have been dropped from ',
+            sponsor_name,
+            '. Your existing points and purchase history have been preserved.'
+        ), 255)
+    FROM Sponsor
+    WHERE sponsor_id = val_sponsor_id;
 
     SET param_success = TRUE;
 END //
