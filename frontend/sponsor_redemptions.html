@@ -29,7 +29,7 @@
         <section class="page-heading">
             <div>
                 <h1>Reward orders</h1>
-                <p>Rewards your drivers have ordered. Mark each one fulfilled once you've delivered it.</p>
+                <p>Rewards your drivers have ordered. Eligible orders are submitted to EasyPost for test shipping.</p>
             </div>
         </section>
 
@@ -92,7 +92,7 @@
                                 <form method="POST" action="/sponsor/redemptions/{{ order.redemption_id }}/fulfill">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <button type="submit" class="button-small"
-                                            aria-label="Mark order {{ order.redemption_id }} fulfilled">{{ icon('check', 16) }} Mark fulfilled</button>
+                                            aria-label="Submit order {{ order.redemption_id }} for shipping">{{ icon('package', 16) }} Submit to EasyPost</button>
                                 </form>
                             </td>
                         </tr>
