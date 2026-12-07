@@ -212,6 +212,8 @@ def driver_order(redemption_id):
             cur.execute("""
                 SELECT r.redemption_id, r.product_id, r.product_name, r.points_spent,
                        r.status, r.redeemed_at, r.fulfilled_at,
+                       r.provider_name, r.provider_order_id,
+                       r.tracking_number, r.shipped_at,
                        s.sponsor_name, p.image_url, p.category
                 FROM RewardRedemption r
                 JOIN DriverUser d ON r.driver_id = d.driver_id
