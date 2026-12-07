@@ -133,6 +133,7 @@
                             <td data-label="Reward">{{ order.product_name }}</td>
                             <td data-label="Driver">{{ order.first_name }} {{ order.last_name }}</td>
                             <td data-label="Points" class="num">{{ '{:,}'.format(order.points_spent) }}</td>
+                            <td data-label="Ordered" class="date-cell">{{ when(order.redeemed_at) }}</td>
                             <td data-label="Shipping provider">
                                 {{ order.provider_name or '—' }}
                             </td>
@@ -149,7 +150,7 @@
                 </table>
             </div>
             {% else %}
-                <p class="empty-state">Fulfilled orders will appear here.</p>
+                <p class="empty-state">Order history will appear here.</p>
             {% endif %}
         </section>
 
