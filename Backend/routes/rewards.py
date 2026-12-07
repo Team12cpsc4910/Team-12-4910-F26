@@ -643,6 +643,8 @@ def get_sponsor_catalog(user_id, *, search='', availability='', min_points='',
                        availability AS available, api_available, category, content_rating,
                        auto_managed, catalog_enabled
                 FROM ProductCatalog WHERE sponsor_id = %s
+                    AND ggdeals_slug IS NOT NULL
+                    AND ggdeals_slug != ''
             """
 
             params = [sponsor_id]
@@ -1753,70 +1755,8 @@ def add_catalog_reward():
     require_role('Sponsor')
     check_csrf()
 
-    name = request.form.get('product_name', '').strip()
-    category = request.form.get('category', '').strip()
-    rating = request.form.get('content_rating', '').strip()
-    auto_managed = request.form.get('auto_managed') == 'on'
-
-    try:
-        point_cost = parse_points(request.form.get('point_cost', ''))
-
-        if not name or len(name) > 100:
-            raise CatalogValidationError('Enter a product name (100 characters max).')
-
-        validate_rating_category(category, rating)
-
-    except CatalogValidationError as exc:
-        flash(str(exc), 'error')
-        return redirect('/dashboard')
-
-    conn = get_db_connection()
-
-    try:
-        with conn.cursor() as cur:
-            sponsor_id = sponsor_id_for_user(cur, g.user['user_id'])
-
-            if sponsor_id is None:
-                abort(403)
-
-            rules = get_catalog_rules(cur, sponsor_id) if auto_managed else None
-
-            enabled = (
-                matches_catalog_rules(point_cost, category, rating, rules)
-                if auto_managed else True
-            )
-
-            cur.execute("""
-                INSERT INTO ProductCatalog
-                    (sponsor_id, product_name, point_cost, availability,
-                     category, content_rating, auto_managed, catalog_enabled)
-                VALUES (%s, %s, %s, TRUE, %s, %s, %s, %s)
-            """, (
-                sponsor_id,
-                name,
-                point_cost,
-                category,
-                rating,
-                auto_managed,
-                enabled
-            ))
-
-        conn.commit()
-
-    except Exception:
-        conn.rollback()
-        raise
-
-    finally:
-        conn.close()
-
-    flash(
-        'Reward added to your catalog.' +
-        (' Automatic rules currently hide it from drivers.' if not enabled else ''),
-        'success'
-    )
-
-    return redirect('/dashboard')
+    flash('Products must be added through the GG.deals API.', 'error')
+    return redirect('/sponsor/games')
 
 @rewards_bp.post('/sponsor/catalog/<int:product_id>/settings')
 @login_required
