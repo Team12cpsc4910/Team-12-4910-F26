@@ -19,9 +19,8 @@ INSERT INTO Team12_DB.AboutPage (
 VALUES (
   1,
   12,
-  4,
-  '2026-09-17',
--- wasnt sure what date to use so i uded todays 
-  'Good Driver Insentive',
-  'An app that rewards truck drivers with points for good driving and points are redeamable for items in the catalog'
+  10,
+  '2026-11-30',
+  'Good Driver Incentive',
+  'An app that rewards truck drivers with points for good driving and points are redeemable for items in the catalog'
   );

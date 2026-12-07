@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ admin_user.username }} - Admin User</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/style.css?v=29">
+</head>
+<body class="app-body">
+
+{% include '_app_header.html' %}
+{% from '_icons.html' import icon %}
+
+{% set user = admin_user %}
+{% set name = ((user.first_name or '') ~ ' ' ~ (user.last_name or '')) | trim %}
+{% set initials = ((user.first_name or '')[:1] ~ (user.last_name or '')[:1]) | upper %}
+
+<div class="page">
+  <main>
+
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <ol>
+        <li><a href="/admin/admin-users">Admin users</a></li>
+        <li aria-current="page">{{ icon('chevron-right', 14) }}<span>{{ name or user.username }}</span></li>
+      </ol>
+    </nav>
+
+    <section class="page-heading">
+      <div class="heading-with-avatar">
+        <span class="app-icon avatar-initials avatar-md {{ 'is-muted' if (user.account_locked or user.login_locked) else 'is-approved' }}" aria-hidden="true">
+          {{ initials or icon('shield', 24) }}
+        </span>
+        <div>
+          <h1 class="order-title">
+            {{ name or user.username }}
+            {% if user.account_locked or user.login_locked %}<span class="status dropped">{{ icon('lock', 12) }} Locked</span>{% else %}<span class="status approved">Active</span>{% endif %}
+          </h1>
+          <p>@{{ user.username }} &middot; Administrator</p>
+        </div>
+      </div>
+    </section>
+
+    {% if updated %}
+      <div class="notice notice-success notice-with-icon" role="status">{{ icon('check', 18) }}<span>Admin user updated.</span></div>
+    {% endif %}
+
+    <div class="form-layout">
+
+      <section class="panel" aria-labelledby="details-title">
+        <div class="panel-heading">
+          <h2 id="details-title">{{ icon('shield', 20) }} Account details</h2>
+        </div>
+        <dl class="detail-list">
+          <div><dt>Name</dt><dd>{{ name or '—' }}</dd></div>
+          <div><dt>Username</dt><dd>@{{ user.username }}</dd></div>
+          <div><dt>Email</dt><dd>{% if user.email %}<a href="mailto:{{ user.email }}">{{ user.email }}</a>{% else %}—{% endif %}</dd></div>
+          <div>
+            <dt>Status</dt>
+            <dd>{% if user.account_locked or user.login_locked %}Locked (can't log in){% else %}Active{% endif %}</dd>
+          </div>
+          <div>
+            <dt>Failed logins</dt>
+            <dd class="{{ 'text-warning' if user.failed_logins }}">{{ user.failed_logins or 0 }}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <aside class="panel form-aside" aria-labelledby="actions-title">
+        <h2 id="actions-title">Manage account</h2>
+        <div class="action-stack">
+          <a href="/admin/admin-users/{{ user.admin_user_id }}/edit" class="button-link">{{ icon('user', 18) }} Edit details</a>
+        </div>
+        <p class="field-hint">Lock or unlock the account from Edit details. You can't lock your own account.</p>
+      </aside>
+
+    </div>
+
+    <p><a href="/admin/admin-users" class="back-link">{{ icon('arrow-left', 16) }} Back to admin users</a></p>
+
+  </main>
+</div>
+</body>
+</html>

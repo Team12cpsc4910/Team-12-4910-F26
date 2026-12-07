@@ -1,98 +1,154 @@
+USE Team12_DB;
+
 DELIMITER //
 
---DRIVER APPS
+-- ============================================================
+-- Driver application logs
+-- ============================================================
+
+DROP TRIGGER IF EXISTS log_new_app //
 CREATE TRIGGER log_new_app
-AFTER INSERT ON Team12_DB.DriverApp
+AFTER INSERT ON DriverApp
 FOR EACH ROW
 BEGIN
-    INSERT INTO Team12_DB.DriverAppLog (app_id, reason, datetime)
-    VALUES (NEW.app_id, 'App submitted', CURRENT_TIMESTAMP);
-END//
+    INSERT INTO DriverAppLog (app_id, reason, old_state, new_state)
+    VALUES (NEW.app_id, 'App submitted', NULL, NEW.state);
+END //
 
 
+DROP TRIGGER IF EXISTS log_updated_app //
 CREATE TRIGGER log_updated_app
-AFTER UPDATE ON Team12_DB.DriverApp
+AFTER UPDATE ON DriverApp
 FOR EACH ROW
 BEGIN
-    INSERT INTO Team12_DB.DriverAppLog (app_id, reason, datetime)
-    VALUES (NEW.app_id, 'App updated', CURRENT_TIMESTAMP);
-END//
+    INSERT INTO DriverAppLog (app_id, reason, old_state, new_state)
+    VALUES (
+        NEW.app_id,
+        CASE
+            WHEN OLD.state <> NEW.state THEN
+        
+                COALESCE(
+                    NULLIF(TRIM(NEW.decision_reason), ''),
+                    CONCAT(
+                        'Application status changed from ',
+                        OLD.state,
+                        ' to ',
+                        NEW.state
+                    )
+                )
+            ELSE 'App updated'
+        
+        END,
+        OLD.state,
+        NEW.state
+        );
 
+END //
+
+
+DROP TRIGGER IF EXISTS log_deleted_app //
 CREATE TRIGGER log_deleted_app
-AFTER DELETE ON Team12_DB.DriverApp
+AFTER DELETE ON DriverApp
 FOR EACH ROW
 BEGIN
-    INSERT INTO Team12_DB.DriverAppLog (app_id, reason, datetime)
+    INSERT INTO DriverAppLog (app_id, reason, datetime)
     VALUES (OLD.app_id, 'App deleted', CURRENT_TIMESTAMP);
-END//
+END //
 
---DRIVER POINT CHANGE
-CREATE TRIGGER log_points_change
-AFTER UPDATE ON Team12_DB.DriverUser
-FOR EACH ROW
-BEGIN
-    IF OLD.points <> NEW.points THEN
-        IF (NEW.points - OLD.points) > 0 THEN
-            INSERT INTO Team12_DB.PointChangeLog (
-                driver_id,
-                points_change,
-                reason
-            )
-            VALUES (
-                NEW.driver_id,
-                NEW.points - OLD.points,
-                'Points added'
-            );
-        ELSE
-            INSERT INTO Team12_DB.PointChangeLog (
-                driver_id,
-                points_change,
-                reason
-            )
-            VALUES (
-                NEW.driver_id,
-                NEW.points - OLD.points,
-                'Points removed'
-            );
-        END IF;
-    END IF;
-END//
+-- ============================================================
+-- Account lock and failed-login tracking
+-- ============================================================
 
---RESET LOCKED STATUS AND LOGIN ATTEMPTS
+DROP TRIGGER IF EXISTS password_reset //
 CREATE TRIGGER password_reset
-AFTER INSERT ON Team12_DB.PasswordChangeLog
+AFTER INSERT ON PasswordChangeLog
 FOR EACH ROW
 BEGIN
-    UPDATE Team12_DB.UserAccount
-    SET locked = FALSE, login_attempts = 0
+    UPDATE UserAccount
+    SET login_locked = FALSE,
+        failed_logins = 0,
+        auth_version = auth_version + 1
     WHERE user_id = NEW.user_id;
-END//
+    DELETE FROM PasswordResetToken
+    WHERE user_id = NEW.user_id;
 
---RESET FAILED LOGIN ATTEMPTS
-CREATE TRIGGER Team12_DB.reset_failed_logins
-AFTER INSERT ON Team12_DB.LoginAttemptLog
+END //
+
+
+DROP TRIGGER IF EXISTS reset_failed_logins //
+CREATE TRIGGER reset_failed_logins
+AFTER INSERT ON LoginAttemptLog
 FOR EACH ROW
 BEGIN
     IF NEW.status = 'Success' THEN
-        UPDATE Team12_DB.UserAccount
+        UPDATE UserAccount
         SET failed_logins = 0
         WHERE user_id = NEW.user_id;
     END IF;
-END//
+END //
 
-CREATE TRIGGER Team12_DB.increment_failed_logins
-AFTER INSERT ON Team12_DB.LoginAttemptLog
+
+DROP TRIGGER IF EXISTS increment_failed_logins //
+CREATE TRIGGER increment_failed_logins
+AFTER INSERT ON LoginAttemptLog
 FOR EACH ROW
 BEGIN
     IF NEW.status = 'Failure' THEN
-        UPDATE Team12_DB.UserAccount
-        SET failed_logins = failed_logins + 1,
-            account_locked = CASE
-                WHEN failed_logins + 1 = 5 THEN TRUE
-                ELSE account_locked
-            END
+        UPDATE UserAccount
+        SET login_locked = CASE
+
+            WHEN failed_logins >= 4 THEN TRUE
+
+            ELSE login_locked
+
+        END,
+
+        failed_logins = LEAST(failed_logins + 1, 5)
         WHERE user_id = NEW.user_id;
     END IF;
-END//
+END //
+
+
+-- ============================================================
+-- Default point-award config on new sponsor
+-- ============================================================
+
+DROP TRIGGER IF EXISTS sponsor_default_award_config //
+CREATE TRIGGER sponsor_default_award_config
+AFTER INSERT ON Sponsor
+FOR EACH ROW
+BEGIN
+    INSERT INTO PointAwardConfig (sponsor_id)
+    VALUES (NEW.sponsor_id);
+END //
+
+
+-- ============================================================
+-- Point-change alert for automatic point awards
+-- The daily award (AwardPointsToGoodStandingDrivers) runs inside the database, so the
+-- website never sees it. Award rows have no sponsor user, a positive change, and the
+-- sponsor's configured award reason; alert the driver if their point-change alert is on.
+-- Sponsor changes (sponsor_user_id set) are alerted by the website, reward orders are
+-- negative, and order refunds (cancel / cheaper replacement) have their own reasons, so
+-- none of those match.
+-- ============================================================
+
+DROP TRIGGER IF EXISTS point_award_alert //
+CREATE TRIGGER point_award_alert
+AFTER INSERT ON PointChangeLog
+FOR EACH ROW
+BEGIN
+    IF NEW.sponsor_user_id IS NULL AND NEW.points_change > 0 THEN
+        INSERT INTO DriverNotification (driver_id, type, message)
+        SELECT ds.driver_id, 'points',
+               LEFT(CONCAT(s.sponsor_name, ' added ', FORMAT(NEW.points_change, 0),
+                           ' points: ', NEW.reason), 255)
+        FROM DriverSponsor ds
+        JOIN Sponsor s ON s.sponsor_id = ds.sponsor_id
+        JOIN DriverUser du ON du.driver_id = ds.driver_id
+        WHERE ds.driver_sponsor_id = NEW.driver_sponsor_id
+          AND du.point_alerts = TRUE;
+    END IF;
+END //
 
 DELIMITER ;

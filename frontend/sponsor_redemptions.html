@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Reward Orders</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="/style.css?v=25">
+</head>
+
+<body class="app-body">
+
+{% include '_app_header.html' %}
+{% from '_icons.html' import icon %}
+
+{% macro when(value) -%}
+    {% if value and value.strftime is defined %}<span>{{ value.strftime('%b %d, %Y') }}<small>{{ value.strftime('%I:%M %p') }}</small></span>{% else %}{{ value or '—' }}{% endif %}
+{%- endmacro %}
+
+{% set open_orders = orders | selectattr('status', 'equalto', 'Requested') | list %}
+{% set done_orders = orders | rejectattr('status', 'equalto', 'Requested') | list %}
+
+<div class="page">
+    <main>
+
+        <section class="page-heading">
+            <div>
+                <h1>Reward orders</h1>
+                <p>Rewards your drivers have ordered. Eligible orders are submitted to EasyPost for test shipping.</p>
+            </div>
+        </section>
+
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+            <div class="notice {{ 'notice-error' if category == 'error' else 'notice-success' }} notice-with-icon" role="status">
+                {{ icon('info' if category == 'error' else 'check', 18) }}<span>{{ message }}</span>
+            </div>
+        {% endfor %}
+
+        <section class="stat-grid stat-grid-3" aria-label="Order summary">
+            <a class="stat-card{{ ' stat-card-warning' if open_orders }}" href="#to-fulfill">
+                <span class="stat-icon">{{ icon('package', 22) }}</span>
+                <span class="stat-label">To fulfill</span>
+                <strong class="stat-value">{{ open_orders | length }}</strong>
+                <span class="stat-link">{{ 'Waiting on you' if open_orders else 'All caught up' }}</span>
+            </a>
+            <a class="stat-card" href="#fulfilled">
+                <span class="stat-icon">{{ icon('badge-check', 22) }}</span>
+                <span class="stat-label">Fulfilled</span>
+                <strong class="stat-value">{{ orders | selectattr('status', 'equalto', 'Fulfilled') | list | length }}</strong>
+                <span class="stat-link">View history {{ icon('arrow-right', 16) }}</span>
+            </a>
+            <div class="stat-card">
+                <span class="stat-icon">{{ icon('coins', 22) }}</span>
+                <span class="stat-label">Points redeemed</span>
+                <strong class="stat-value">{{ '{:,}'.format(orders | sum(attribute='points_spent')) }}</strong>
+                <span class="stat-link">Across {{ orders | length }} order{{ 's' if orders | length != 1 }}</span>
+            </div>
+        </section>
+
+        <!-- Waiting on the sponsor -->
+        <section class="panel dash-section" id="to-fulfill" aria-labelledby="open-title">
+            <div class="panel-heading">
+                <h2 id="open-title">{{ icon('package', 20) }} To fulfill <span class="count-pill{{ ' count-pill-alert' if open_orders }}">{{ open_orders | length }}</span></h2>
+                {% if open_orders %}<span class="panel-meta hide-on-phone">Oldest orders are at the bottom</span>{% endif %}
+            </div>
+
+            {% if open_orders %}
+            <div class="table-scroll">
+                <table class="catalog-table report-table stack-table">
+                    <thead>
+                        <tr>
+                            <th>Order</th>
+                            <th>Reward</th>
+                            <th>Driver</th>
+                            <th class="num">Points</th>
+                            <th>Ordered</th>
+                            <th><span class="visually-hidden">Action</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for order in open_orders %}
+                        <tr>
+                            <td data-label="Order"><span class="order-number">#{{ order.redemption_id }}</span></td>
+                            <td data-label="Reward"><strong>{{ order.product_name }}</strong></td>
+                            <td data-label="Driver">{{ order.first_name }} {{ order.last_name }}</td>
+                            <td data-label="Points" class="num"><strong>{{ '{:,}'.format(order.points_spent) }}</strong></td>
+                            <td data-label="Ordered" class="date-cell">{{ when(order.redeemed_at) }}</td>
+                            <td class="action-cell">
+                                <form method="POST" action="/sponsor/redemptions/{{ order.redemption_id }}/fulfill">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="button-small"
+                                            aria-label="Submit order {{ order.redemption_id }} for shipping">{{ icon('package', 16) }} Submit to EasyPost</button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+                <p class="empty-state">{{ icon('badge-check', 18) }} You're all caught up. New orders will show up here.</p>
+            {% endif %}
+        </section>
+
+        <!-- Already done -->
+        <section class="panel dash-section" id="fulfilled" aria-labelledby="done-title">
+            <div class="panel-heading">
+                <h2 id="done-title">{{ icon('badge-check', 20) }} Order History<span class="count-pill">{{ done_orders | length }}</span></h2>
+            </div>
+
+            {% if done_orders %}
+            <div class="table-scroll">
+                <table class="catalog-table report-table stack-table">
+                    <thead>
+                        <tr>
+                            <th>Order</th>
+                            <th>Reward</th>
+                            <th>Driver</th>
+                            <th class="num">Points</th>
+                            <th>Ordered</th>
+                            <th>Shipping provider</th>
+                            <th>Tracking number</th>
+                            <th>Fulfilled</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for order in done_orders %}
+                        <tr>
+                            <td data-label="Order"><span class="order-number">#{{ order.redemption_id }}</span></td>
+                            <td data-label="Reward">{{ order.product_name }}</td>
+                            <td data-label="Driver">{{ order.first_name }} {{ order.last_name }}</td>
+                            <td data-label="Points" class="num">{{ '{:,}'.format(order.points_spent) }}</td>
+                            <td data-label="Ordered" class="date-cell">{{ when(order.redeemed_at) }}</td>
+                            <td data-label="Shipping provider">
+                                {{ order.provider_name or '—' }}
+                            </td>
+                            
+                            <td data-label="Tracking number" style="overflow-wrap: anywhere;">
+                                {{ order.tracking_number or '—' }}
+                            </td>
+                            <td data-label="Fulfilled" class="date-cell">
+                                {% if order.fulfilled_at %}{{ when(order.fulfilled_at) }}{% else %}<span class="status {{ order.status | lower }}">{{ order.status }}</span>{% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+                <p class="empty-state">Order history will appear here.</p>
+            {% endif %}
+        </section>
+
+    </main>
+</div>
+</body>
+</html>

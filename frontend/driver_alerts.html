@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alerts</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/style.css?v=34">
+</head>
+<body class="app-body">
+
+{% include '_app_header.html' %}
+{% from '_icons.html' import icon %}
+
+<div class="page">
+  <main>
+
+    <section class="page-heading">
+      <div>
+        <h1>Alerts</h1>
+        <p>Updates about your account, and the alerts you want to receive.</p>
+      </div>
+    </section>
+
+    {% if saved %}
+      <div class="notice notice-success notice-with-icon" role="status">{{ icon('check', 18) }}<span>Alert settings saved.</span></div>
+    {% endif %}
+
+    {% if not settings %}
+
+      <p class="empty-state">Alerts aren't available for this account.</p>
+
+    {% else %}
+
+    <div class="form-layout">
+
+      <!-- Recent alerts -->
+      <section class="panel" aria-labelledby="recent-title">
+        <div class="panel-heading">
+          <h2 id="recent-title">{{ icon('bell', 20) }} Recent alerts</h2>
+        </div>
+        {% if alerts %}
+          <ul class="alert-list">
+            {% for alert in alerts %}
+            <li class="{{ 'is-new' if not alert.is_read }}">
+              {% set bad_news = (alert.type == 'points' and ' removed ' in alert.message) or alert.type == 'status' %}
+              <span class="app-icon {{ 'is-rejected' if bad_news else 'is-approved' }}" aria-hidden="true">
+                {{ icon({'order': 'package', 'points': 'coins', 'status': 'building'}.get(alert.type, 'bell'), 18) }}
+              </span>
+              <div class="app-info">
+                {% if alert.link %}
+                  <a href="{{ alert.link }}" class="alert-link"><strong>{{ alert.message }}</strong></a>
+                {% else %}
+                  <strong>{{ alert.message }}</strong>
+                {% endif %}
+                <small>{{ alert.created_at.strftime('%b %d, %Y at %I:%M %p') if alert.created_at else '' }}</small>
+              </div>
+              {% if not alert.is_read %}<span class="new-pill">New</span>{% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="empty-state">No alerts yet. They'll show up here when something happens on your account.</p>
+        {% endif %}
+      </section>
+
+      <!-- Settings -->
+      <aside class="panel form-aside" aria-labelledby="settings-title">
+        <h2 id="settings-title">Alert settings</h2>
+        <form action="/alerts/settings" method="POST">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="switch-list">
+            {% for setting, (alert_type, label, description) in alert_settings.items() %}
+            <label class="switch-row">
+              <span class="switch">
+                <input type="checkbox" name="{{ setting }}" {% if settings[setting] %}checked{% endif %}>
+                <span class="switch-track switch-track-on" aria-hidden="true"></span>
+              </span>
+              <span>
+                <strong>{{ label }}</strong>
+                <small>{{ description }}</small>
+              </span>
+            </label>
+            {% endfor %}
+            {% for alert_type, (label, description) in required_alerts.items() %}
+            <label class="switch-row is-required">
+              <span class="switch">
+                <input type="checkbox" checked disabled aria-describedby="required-{{ alert_type }}">
+                <span class="switch-track switch-track-on" aria-hidden="true"></span>
+              </span>
+              <span>
+                <strong>{{ label }} <span class="required-pill">Required</span></strong>
+                <small id="required-{{ alert_type }}">{{ description }}</small>
+              </span>
+            </label>
+            {% endfor %}
+          </div>
+          <button type="submit" class="button-full alert-save">{{ icon('check', 18) }} Save settings</button>
+        </form>
+        <p class="field-hint">Turning an alert off only stops new ones. Alerts you've already received stay here.</p>
+      </aside>
+
+    </div>
+
+    {% endif %}
+
+  </main>
+</div>
+</body>
+</html>

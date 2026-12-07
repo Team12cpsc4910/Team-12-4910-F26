@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Drivers - Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/style.css?v=34">
+</head>
+<body class="app-body">
+
+{% include '_app_header.html' %}
+{% from '_icons.html' import icon %}
+
+{% set status_class = {'Approved': 'approved', 'Pending': 'pending', 'Rejected': 'rejected', 'Dropped': 'dropped'} %}
+
+<div class="page">
+  <main>
+
+    <section class="page-heading">
+      <div>
+        <h1>Drivers</h1>
+        <p>Every driver account. Open <strong>Manage</strong> to see a driver's sponsor programs or drop them from one, or use <strong>View as driver</strong> to see the site as they do.</p>
+      </div>
+      <a href="/admin/accounts/new" class="button-link button-inline">{{ icon('user-plus', 18) }} Create user</a>
+    </section>
+
+    {% if password_reset %}
+      <div class="notice notice-success notice-with-icon" role="status">{{ icon('check', 18) }}<span>Password reset. Give the driver their new password.</span></div>
+    {% endif %}
+    {% if locked %}
+      <div class="notice notice-error notice-with-icon" role="alert">{{ icon('lock', 18) }}<span>That driver's account is locked, so it can't be viewed. Unlock it first.</span></div>
+    {% endif %}
+
+    <section class="panel" aria-labelledby="list-title">
+      <div class="panel-heading">
+        <h2 id="list-title">{{ icon('users', 20) }} All drivers <span class="count-pill" id="driver-rows-count">{{ drivers | length }} total</span></h2>
+      </div>
+
+      {% if drivers %}
+        <div class="filter-bar">
+          <div class="search-field">
+            <label for="driver-search" class="visually-hidden">Search drivers</label>
+            {{ icon('search', 18) }}
+            <input type="search" id="driver-search" data-live-search="driver-rows" placeholder="Search by name, username, or sponsor" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table class="catalog-table report-table people-table stack-table">
+            <thead>
+              <tr>
+                <th>Driver</th>
+                <th>Sponsor</th>
+                <th class="num">Points</th>
+                <th>Status</th>
+                <th><span class="visually-hidden">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody id="driver-rows">
+              {% for driver in drivers %}
+              <tr data-search="{{ (driver.first_name ~ ' ' ~ driver.last_name ~ ' ' ~ driver.username ~ ' ' ~ (driver.all_sponsor_names or driver.sponsor_name or '')) | lower }}">
+                <td data-label="Driver">
+                  <span class="person-cell">
+                    <span class="app-icon avatar-initials {{ 'is-muted' if driver.account_locked else 'is-approved' }}" aria-hidden="true">
+                      {{ ((driver.first_name or '?')[0] ~ (driver.last_name or '')[:1]) | upper }}
+                    </span>
+                    <span><a href="/admin/drivers/{{ driver.driver_id }}" class="person-link"><strong>{{ driver.first_name }} {{ driver.last_name }}</strong></a><small>@{{ driver.username }}</small></span>
+                  </span>
+                </td>
+                <td data-label="Sponsor">
+                  {% if driver.sponsor_count and driver.sponsor_count > 1 %}
+                    {{ driver.sponsor_count }} sponsors
+                  {% else %}
+                    {{ driver.sponsor_name or '—' }}
+                  {% endif %}
+                </td>
+                <td data-label="Points" class="num">
+                  <strong>{{ '{:,}'.format(driver.total_points or 0) }}</strong>
+                  {% if driver.sponsor_count and driver.sponsor_count > 1 %}
+                    <small>across {{ driver.sponsor_count }}</small>
+                  {% endif %}
+                </td>
+                <td data-label="Status">
+                  {% if driver.account_locked %}
+                    <span class="status dropped">{{ icon('lock', 12) }} Locked</span>
+                  {% else %}
+                    <span class="status {{ status_class.get(driver.application_status, 'neutral') }}">{{ driver.application_status }}</span>
+                  {% endif %}
+                </td>
+                <td class="action-cell">
+                  <div class="row-actions row-actions-inline">
+                    <a href="/admin/drivers/{{ driver.driver_id }}" class="link-button link-primary"
+                       aria-label="Manage {{ driver.first_name }} {{ driver.last_name }}">{{ icon('building', 16) }} Manage</a>
+                    {% if not driver.account_locked %}
+                      <form action="/admin/drivers/{{ driver.driver_id }}/assume" method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="link-button link-primary"
+                                aria-label="View the site as {{ driver.first_name }} {{ driver.last_name }}">{{ icon('eye', 16) }} View as driver</button>
+                      </form>
+                    {% endif %}
+                    <a href="/admin/users/{{ driver.user_id }}/reset-password" class="link-button"
+                       aria-label="Reset password for {{ driver.first_name }} {{ driver.last_name }}">{{ icon('lock', 16) }} Reset password</a>
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p id="driver-rows-none" class="empty-state" hidden>No drivers match your search.</p>
+        {% include '_live_search.html' %}
+      {% else %}
+        <p class="empty-state">There are no drivers yet.</p>
+      {% endif %}
+    </section>
+
+  </main>
+</div>
+</body>
+</html>

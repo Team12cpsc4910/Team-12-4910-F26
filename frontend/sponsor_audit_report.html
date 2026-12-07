@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audit Log</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/style.css?v=36">
+</head>
+<body class="app-body">
+
+{% include '_app_header.html' %}
+{% from '_icons.html' import icon %}
+
+<div class="page">
+  <main>
+
+    <section class="page-heading">
+      <div>
+        <h1>Reports</h1>
+        <p>Point activity and audit history for the drivers in your program.</p>
+      </div>
+    </section>
+
+    {% include '_sponsor_report_tabs.html' %}
+
+    <!-- Filters -->
+    <section class="panel" aria-labelledby="filter-title">
+      <h2 id="filter-title" class="visually-hidden">Audit log filters</h2>
+      <form action="/sponsor/reports/audit" method="get" class="filter-bar report-filter-bar">
+        <label class="filter-field">
+          <span>Category</span>
+          <select name="category">
+            <option value="">All categories</option>
+            {% for key, label in categories.items() %}
+              <option value="{{ key }}" {% if key == category %}selected{% endif %}>{{ label }}s</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="filter-field">
+          <span>From</span>
+          <input type="date" name="start" value="{{ dates.start }}">
+        </label>
+        <label class="filter-field">
+          <span>To</span>
+          <input type="date" name="end" value="{{ dates.end }}">
+        </label>
+        <div class="filter-actions">
+          <button type="submit" class="button-small">Apply</button>
+          {% if filtered or error %}<a href="/sponsor/reports/audit" class="text-link">Clear</a>{% endif %}
+        </div>
+      </form>
+      {% if error %}
+        <div class="notice notice-error notice-with-icon" role="alert">{{ icon('info', 18) }}<span>{{ error }}</span></div>
+      {% endif %}
+    </section>
+
+    {% if not error %}
+
+    {% set audit_intro = 'Applications to your company, plus point changes, password changes, and login attempts for drivers in your program. Newest first.' %}
+    {% set empty_text = 'No audit events' ~ (' for this filter' if filtered else ' for your drivers yet') ~ '.' %}
+    {% set show_sponsor = false %}
+    {% include '_audit_log.html' %}
+
+    {% endif %}
+
+  </main>
+</div>
+</body>
+</html>

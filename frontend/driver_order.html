@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Order #{{ order.redemption_id }} | Order status</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="/style.css?v=18">
+</head>
+<body class="app-body">
+
+{% include '_app_header.html' %}
+{% from '_icons.html' import icon %}
+
+{% macro when(value) -%}
+    {{ value.strftime('%b %d, %Y at %I:%M %p') if value else '' }}
+{%- endmacro %}
+
+{% set fulfilled = order.status == 'Fulfilled' %}
+{% set cancelled = order.status == 'Cancelled' %}
+{% set submitted = order.status in ['Submitted', 'Shipped', 'Fulfilled'] %}
+{% set shipped = order.status in ['Shipped', 'Fulfilled'] %}
+{% set sponsor = order.sponsor_name or 'Your sponsor' %}
+
+<div class="page">
+    <main>
+
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+            <ol>
+                <li><a href="/dashboard">Dashboard</a></li>
+                <li>{{ icon('chevron-right', 14) }}<a href="/dashboard#orders">My Reward Orders</a></li>
+                <li aria-current="page">{{ icon('chevron-right', 14) }}<span>Order #{{ order.redemption_id }}</span></li>
+            </ol>
+        </nav>
+
+        <section class="page-heading">
+            <div>
+                <h1 class="order-title">
+                    Order #{{ order.redemption_id }}
+                    <span class="status {{ order.status | lower }}">{{ order.status }}</span>
+                </h1>
+                <p>{% if order.redeemed_at %}Placed {{ when(order.redeemed_at) }}{% else %}Reward order{% endif %}</p>
+            </div>
+        </section>
+
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+            <div class="flash {{ category }}"
+                 role="alert"
+                 style="padding: 12px; margin-bottom: 15px;">
+                {{ message }}
+            </div>
+        {% endfor %}
+        
+        <div class="cart-layout">
+
+            <div class="order-main">
+
+                <!-- What was ordered -->
+                <section aria-label="Reward ordered">
+                    <ul class="order-item-list">
+                        <li class="cart-item">
+                            <span class="cart-thumb">
+                                {% if order.image_url %}
+                                    <img src="{{ order.image_url }}" alt="">
+                                {% else %}
+                                    <span class="product-placeholder">{{ icon('gift', 28) }}</span>
+                                {% endif %}
+                            </span>
+                            <div class="cart-item-body">
+                                {% if order.category %}<span class="product-category">{{ order.category }}</span>{% endif %}
+                                <h2 class="cart-item-title">{{ order.product_name }}</h2>
+                                <span class="cart-item-note">
+                                    Quantity 1 &middot; {{ order.provider_name or sponsor }}
+                                </span>
+                            </div>
+                            <div class="cart-item-price">
+                                <strong>{{ '{:,}'.format(order.points_spent) }}</strong>
+                                <span>points</span>
+                            </div>
+                        </li>
+                    </ul>
+                </section>
+
+                <!-- Where the order is -->
+                <section class="panel" aria-labelledby="tracking-title">
+                    <div class="panel-heading">
+                        <h2 id="tracking-title">{{ icon('package', 20) }} Order status</h2>
+                    </div>
+
+                    <ol class="timeline">
+                        <li class="done">
+                            <span class="timeline-dot">
+                                {{ icon('check', 14) }}
+                            </span>
+                            <div>
+                                <strong>Order placed</strong>
+                                <small>
+                                    {{ when(order.redeemed_at) }}
+                                    &middot;
+                                    {{ '{:,}'.format(order.points_spent) }}
+                                    points deducted
+                                </small>
+                            </div>
+                        </li>
+                    
+                        {% if cancelled %}
+                    
+                        <li class="current">
+                            <span class="timeline-dot"></span>
+                            <div>
+                                <strong>Order cancelled</strong>
+                                <small>
+                                    {{ '{:,}'.format(order.points_spent) }}
+                                    points refunded to your account.
+                                </small>
+                            </div>
+                        </li>
+                    
+                        {% else %}
+                    
+                        <li class="{{ 'done' if submitted else 'current' }}">
+                            <span class="timeline-dot">
+                                {{ icon('check', 14) if submitted else icon('package', 14) }}
+                            </span>
+                            <div>
+                                <strong>Submitted to shipping provider</strong>
+                                <small>
+                                    {% if submitted %}
+                                        Shipping label and tracking number generated.
+                                    {% elif order.status == 'Submitting' %}
+                                        Your shipment is being processed.
+                                    {% else %}
+                                        Your order is awaiting shipping.
+                                    {% endif %}
+                                </small>
+                            </div>
+                        </li>
+                        
+                        <li class="{{ 'done' if shipped else ('current' if submitted else '') }}">
+                            <span class="timeline-dot">
+                                {{ icon('check', 14) if shipped else '' }}
+                            </span>
+                            <div>
+                                <strong>Shipped</strong>
+                                <small>
+                                    {% if order.shipped_at %}
+                                        {{ when(order.shipped_at) }}
+                                    {% elif shipped %}
+                                        Shipment has progressed.
+                                    {% else %}
+                                        Awaiting carrier confirmation.
+                                    {% endif %}
+                                </small>
+                            </div>
+                        </li>
+                    
+                        <li class="{{ 'done' if fulfilled else '' }}">
+                            <span class="timeline-dot">
+                                {{ icon('badge-check', 14) if fulfilled else '' }}
+                            </span>
+                            <div>
+                                <strong>Fulfilled</strong>
+                                <small>
+                                    {% if fulfilled and order.fulfilled_at %}
+                                        {{ when(order.fulfilled_at) }}
+                                    {% elif fulfilled %}
+                                        Your reward has been delivered.
+                                    {% else %}
+                                        Not yet fulfilled.
+                                    {% endif %}
+                                </small>
+                            </div>
+                        </li>
+                    
+                        {% endif %}
+                    </ol>
+                </section>
+
+            </div>
+
+            <!-- Order details -->
+            <aside class="panel cart-summary" aria-labelledby="details-title">
+                <h2 id="details-title">Order details</h2>
+                <dl>
+                    <div><dt>Order number</dt><dd>#{{ order.redemption_id }}</dd></div>
+                    <div><dt>Status</dt><dd><span class="status {{ order.status | lower }}">{{ order.status }}</span></dd></div>
+                    <div><dt>Ordered</dt><dd>{{ order.redeemed_at.strftime('%b %d, %Y') if order.redeemed_at else '—' }}</dd></div>
+                    <div><dt>Fulfilled</dt><dd>{{ order.fulfilled_at.strftime('%b %d, %Y') if order.fulfilled_at else 'Not yet' }}</dd></div>
+                    <div><dt>Sponsor</dt><dd>{{ sponsor }}</dd></div>
+                    {% if order.provider_name %}
+                        <div>
+                            <dt>Shipping provider</dt>
+                            <dd>{{ order.provider_name }}</dd>
+                        </div>
+                    {% endif %}
+                    
+                    {% if order.tracking_number %}
+                        <div>
+                            <dt>Tracking number</dt>
+                            <dd style="overflow-wrap: anywhere;">
+                                {{ order.tracking_number }}
+                            </dd>
+                        </div>
+                    {% endif %}
+                    
+                    {% if order.shipped_at %}
+                        <div>
+                            <dt>Shipped</dt>
+                            <dd>{{ when(order.shipped_at) }}</dd>
+                        </div>
+                    {% endif %}
+                    
+                    {% if order.provider_name == 'EasyPost (test)' %}
+                        <div>
+                            <dt>Shipping mode</dt>
+                            <dd>Test shipment</dd>
+                        </div>
+                    {% endif %}
+                    <div class="summary-total"><dt>Points spent</dt><dd>{{ '{:,}'.format(order.points_spent) }} points</dd></div>
+                </dl>
+                {% if order.status == 'Requested' and replacement_products %}
+                    <form method="POST"
+                          action="/driver/orders/{{ order.redemption_id }}/update"
+                          onsubmit="return confirm('Confirm this change to your order?');">
+                
+                        <input type="hidden"
+                               name="csrf_token"
+                               value="{{ csrf_token() }}">
+                
+                        <label for="replacement">
+                            <strong>Change Product</strong>
+                        </label>
+                
+                        <select name="replacement"
+                                id="replacement"
+                                required
+                                style="width: 100%; margin: 10px 0; padding: 10px;">
+                
+                            <option value="">Select a replacement</option>
+                
+                            {% for product in replacement_products %}
+                                <option value="{{ product.product_id }}:{{ product.point_cost }}">
+                
+                                    {{ product.product_name }}
+                                    - {{ product.point_cost }} points
+                
+                                    {% set difference = product.point_cost - order.points_spent %}
+                
+                                    {% if difference > 0 %}
+                                        ({{ difference }} additional points)
+                                    {% elif difference < 0 %}
+                                        ({{ -difference }} points refunded)
+                                    {% else %}
+                                        (Same price)
+                                    {% endif %}
+                
+                                </option>
+                            {% endfor %}
+                
+                        </select>
+                
+                        <button type="submit"
+                                class="button-link"
+                                style="width: 100%; margin-bottom: 10px;">
+                            Update Order
+                        </button>
+                
+                    </form>
+                {% endif %}
+
+                
+                {% if order.status == 'Requested' %}
+                    <form method="POST"
+                          action="/driver/orders/{{ order.redemption_id }}/cancel"
+                          onsubmit="return confirm('Cancel this order and refund your points?');">
+                
+                        <input type="hidden"
+                               name="csrf_token"
+                               value="{{ csrf_token() }}">
+                
+                        <button type="submit"
+                                class="button-link"
+                                style="background-color: #b91c1c; color: white; width: 100%;">
+                            Cancel Order
+                        </button>
+                    </form>
+                {% endif %}
+                
+                <a href="/dashboard#orders" class="button-link">{{ icon('list', 18) }} All my orders</a>
+                <a href="/driver/catalog" class="back-link">{{ icon('gift', 16) }} Browse more rewards</a>
+            </aside>
+
+        </div>
+
+    </main>
+</div>
+</body>
+</html>
