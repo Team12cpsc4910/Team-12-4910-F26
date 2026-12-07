@@ -2051,6 +2051,7 @@ def sponsor_redemptions():
             cur.execute("""
                 SELECT r.redemption_id, r.product_name, r.points_spent,
                        r.status, r.redeemed_at, r.fulfilled_at,
+                       r.provider_name, r.tracking_number,
                        d.first_name, d.last_name
                 FROM RewardRedemption r
                 JOIN DriverUser d ON r.driver_id = d.driver_id
