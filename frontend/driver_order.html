@@ -20,6 +20,8 @@
 
 {% set fulfilled = order.status == 'Fulfilled' %}
 {% set cancelled = order.status == 'Cancelled' %}
+{% set submitted = order.status in ['Submitted', 'Shipped', 'Fulfilled'] %}
+{% set shipped = order.status in ['Shipped', 'Fulfilled'] %}
 {% set sponsor = order.sponsor_name or 'Your sponsor' %}
 
 <div class="page">
@@ -69,7 +71,9 @@
                             <div class="cart-item-body">
                                 {% if order.category %}<span class="product-category">{{ order.category }}</span>{% endif %}
                                 <h2 class="cart-item-title">{{ order.product_name }}</h2>
-                                <span class="cart-item-note">Quantity 1 &middot; Fulfilled by {{ sponsor }}</span>
+                                <span class="cart-item-note">
+                                    Quantity 1 &middot; {{ order.provider_name or sponsor }}
+                                </span>
                             </div>
                             <div class="cart-item-price">
                                 <strong>{{ '{:,}'.format(order.points_spent) }}</strong>
@@ -116,18 +120,38 @@
                     
                         {% else %}
                     
-                        <li class="{{ 'done' if fulfilled else 'current' }}">
+                        <li class="{{ 'done' if submitted else 'current' }}">
                             <span class="timeline-dot">
-                                {{ icon('check', 14) if fulfilled else icon('package', 14) }}
+                                {{ icon('check', 14) if submitted else icon('package', 14) }}
                             </span>
                             <div>
-                                <strong>
-                                    {{ 'Received by ' ~ sponsor if fulfilled
-                                       else 'Waiting for ' ~ sponsor }}
-                                </strong>
+                                <strong>Submitted to shipping provider</strong>
                                 <small>
-                                    {{ 'Your sponsor received the order.' if fulfilled
-                                       else 'Your sponsor is preparing your reward.' }}
+                                    {% if submitted %}
+                                        Shipping label and tracking number generated.
+                                    {% elif order.status == 'Submitting' %}
+                                        Your shipment is being processed.
+                                    {% else %}
+                                        Your order is awaiting shipping.
+                                    {% endif %}
+                                </small>
+                            </div>
+                        </li>
+                        
+                        <li class="{{ 'done' if shipped else ('current' if submitted else '') }}">
+                            <span class="timeline-dot">
+                                {{ icon('check', 14) if shipped else '' }}
+                            </span>
+                            <div>
+                                <strong>Shipped</strong>
+                                <small>
+                                    {% if order.shipped_at %}
+                                        {{ when(order.shipped_at) }}
+                                    {% elif shipped %}
+                                        Shipment has progressed.
+                                    {% else %}
+                                        Awaiting carrier confirmation.
+                                    {% endif %}
                                 </small>
                             </div>
                         </li>
@@ -165,6 +189,35 @@
                     <div><dt>Ordered</dt><dd>{{ order.redeemed_at.strftime('%b %d, %Y') if order.redeemed_at else '—' }}</dd></div>
                     <div><dt>Fulfilled</dt><dd>{{ order.fulfilled_at.strftime('%b %d, %Y') if order.fulfilled_at else 'Not yet' }}</dd></div>
                     <div><dt>Sponsor</dt><dd>{{ sponsor }}</dd></div>
+                    {% if order.provider_name %}
+                        <div>
+                            <dt>Shipping provider</dt>
+                            <dd>{{ order.provider_name }}</dd>
+                        </div>
+                    {% endif %}
+                    
+                    {% if order.tracking_number %}
+                        <div>
+                            <dt>Tracking number</dt>
+                            <dd style="overflow-wrap: anywhere;">
+                                {{ order.tracking_number }}
+                            </dd>
+                        </div>
+                    {% endif %}
+                    
+                    {% if order.shipped_at %}
+                        <div>
+                            <dt>Shipped</dt>
+                            <dd>{{ when(order.shipped_at) }}</dd>
+                        </div>
+                    {% endif %}
+                    
+                    {% if order.provider_name == 'EasyPost (test)' %}
+                        <div>
+                            <dt>Shipping mode</dt>
+                            <dd>Test shipment</dd>
+                        </div>
+                    {% endif %}
                     <div class="summary-total"><dt>Points spent</dt><dd>{{ '{:,}'.format(order.points_spent) }} points</dd></div>
                 </dl>
                 {% if order.status == 'Requested' and replacement_products %}
