@@ -10,11 +10,21 @@ CREATE TABLE IF NOT EXISTS RewardRedemption (
     status VARCHAR(20) NOT NULL DEFAULT 'Requested',
     redeemed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     fulfilled_at DATETIME NULL,
+    provider_name VARCHAR(100) DEFAULT NULL,
+    provider_order_id VARCHAR(100) DEFAULT NULL,
+    tracking_number VARCHAR(100) DEFAULT NULL,
+    shipped_at DATETIME DEFAULT NULL,
+    point_value_at_purchase DECIMAL(12,6) DEFAULT NULL,
+    purchase_value_usd DECIMAL(12,2) DEFAULT NULL,
     PRIMARY KEY (redemption_id),
+    FOREIGN KEY (driver_sponsor_id)
+        REFERENCES DriverSponsor(driver_sponsor_id),
     FOREIGN KEY (driver_id) REFERENCES DriverUser(driver_id),
     FOREIGN KEY (sponsor_id) REFERENCES Sponsor(sponsor_id),
     FOREIGN KEY (product_id) REFERENCES ProductCatalog(product_id),
     INDEX redemption_driver_idx (driver_id, redeemed_at),
     INDEX redemption_sponsor_idx (sponsor_id, status),
+    INDEX redemption_driver_sponsor_idx
+        (driver_sponsor_id, redeemed_at),
     CONSTRAINT reward_points_positive CHECK (points_spent > 0)
 );
