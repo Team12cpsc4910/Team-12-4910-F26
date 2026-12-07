@@ -198,3 +198,65 @@ def submit_order(redemption_id, sponsor_id=None):
 
     finally:
         conn.close()
+
+def refresh_shipping_status(redemption_id):
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT status, provider_order_id
+                FROM RewardRedemption
+                WHERE redemption_id = %s
+                  AND provider_name = 'EasyPost (test)'
+                  AND status IN ('Submitted', 'Shipped')
+            """, (redemption_id,))
+
+            order = cur.fetchone()
+
+            if not order or not order['provider_order_id']:
+                return None
+
+            shipment = easypost_request(
+                '/shipments/' + order['provider_order_id']
+            )
+
+            tracker = shipment.get('tracker') or {}
+
+            shipping_status = (
+                tracker.get('status')
+                or shipment.get('status')
+                or 'unknown'
+            )
+
+            if shipping_status == 'delivered':
+                cur.execute("""
+                    UPDATE RewardRedemption
+                    SET status = 'Fulfilled',
+                        fulfilled_at = CURRENT_TIMESTAMP
+                    WHERE redemption_id = %s
+                      AND status IN ('Submitted', 'Shipped')
+                """, (redemption_id,))
+
+            elif shipping_status in (
+                'in_transit', 'out_for_delivery'
+            ):
+                cur.execute("""
+                    UPDATE RewardRedemption
+                    SET status = 'Shipped',
+                        shipped_at = COALESCE(
+                            shipped_at, CURRENT_TIMESTAMP
+                        )
+                    WHERE redemption_id = %s
+                      AND status = 'Submitted'
+                """, (redemption_id,))
+
+        conn.commit()
+        return shipping_status
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
