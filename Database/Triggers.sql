@@ -11,8 +11,8 @@ CREATE TRIGGER log_new_app
 AFTER INSERT ON DriverApp
 FOR EACH ROW
 BEGIN
-    INSERT INTO DriverAppLog (app_id, reason, datetime)
-    VALUES (NEW.app_id, 'App submitted', CURRENT_TIMESTAMP);
+    INSERT INTO DriverAppLog (app_id, reason, old_state, new_state)
+    VALUES (NEW.app_id, 'App submitted', NULL, NEW.state);
 END //
 
 
@@ -21,8 +21,28 @@ CREATE TRIGGER log_updated_app
 AFTER UPDATE ON DriverApp
 FOR EACH ROW
 BEGIN
-    INSERT INTO DriverAppLog (app_id, reason, datetime)
-    VALUES (NEW.app_id, 'App updated', CURRENT_TIMESTAMP);
+    INSERT INTO DriverAppLog (app_id, reason, old_state, new_state)
+    VALUES (
+        NEW.app_id,
+        CASE
+            WHEN OLD.state <> NEW.state THEN
+        
+                COALESCE(
+                    NULLIF(TRIM(NEW.decision_reason), ''),
+                    CONCAT(
+                        'Application status changed from ',
+                        OLD.state,
+                        ' to ',
+                        NEW.state
+                    )
+                )
+            ELSE 'App updated'
+        
+        END,
+        OLD.state,
+        NEW.state
+        );
+
 END //
 
 
@@ -45,9 +65,13 @@ AFTER INSERT ON PasswordChangeLog
 FOR EACH ROW
 BEGIN
     UPDATE UserAccount
-    SET account_locked = FALSE,
-        failed_logins  = 0
+    SET login_locked = FALSE,
+        failed_logins = 0,
+        auth_version = auth_version + 1
     WHERE user_id = NEW.user_id;
+    DELETE FROM PasswordResetToken
+    WHERE user_id = NEW.user_id;
+
 END //
 
 
@@ -71,11 +95,15 @@ FOR EACH ROW
 BEGIN
     IF NEW.status = 'Failure' THEN
         UPDATE UserAccount
-        SET failed_logins = failed_logins + 1,
-            account_locked = CASE
-                WHEN failed_logins + 1 = 5 THEN TRUE
-                ELSE account_locked
-            END
+        SET login_locked = CASE
+
+            WHEN failed_logins >= 4 THEN TRUE
+
+            ELSE login_locked
+
+        END,
+
+        failed_logins = LEAST(failed_logins + 1, 5)
         WHERE user_id = NEW.user_id;
     END IF;
 END //
@@ -118,9 +146,7 @@ BEGIN
         FROM DriverSponsor ds
         JOIN Sponsor s ON s.sponsor_id = ds.sponsor_id
         JOIN DriverUser du ON du.driver_id = ds.driver_id
-        JOIN PointAwardConfig pac ON pac.sponsor_id = ds.sponsor_id
         WHERE ds.driver_sponsor_id = NEW.driver_sponsor_id
-          AND pac.award_reason = NEW.reason
           AND du.point_alerts = TRUE;
     END IF;
 END //
