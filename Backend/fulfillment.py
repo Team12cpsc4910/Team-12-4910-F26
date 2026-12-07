@@ -1,8 +1,10 @@
-import json
 import os
+import json
+import base64
 
-from urllib.parse import urlsplit
+from decimal import Decimal
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 
 from database import get_db_connection
 
@@ -11,34 +13,94 @@ class FulfillmentError(ValueError):
     pass
 
 
-def submit_order(redemption_id, sponsor_id=None):
+def easypost_request(path, payload=None):
+    key = os.getenv('EASYPOST_API_KEY', '')
 
-    url = os.getenv('FULFILLMENT_URL', '')
-    token = os.getenv('FULFILLMENT_TOKEN', '')
-
-    if urlsplit(url).scheme != 'https' or not token:
+    if not key or os.getenv('EASYPOST_MODE') != 'test':
         raise FulfillmentError(
-            'Third-party ordering service is not configured.'
+            'EasyPost test mode is not configured.'
         )
 
+    auth = base64.b64encode(
+        f'{key}:'.encode()
+    ).decode()
+
+    request = Request(
+        'https://api.easypost.com/v2' + path,
+        data=json.dumps(payload).encode()
+        if payload is not None else None,
+        headers={
+            'Authorization': 'Basic ' + auth,
+            'Content-Type': 'application/json'
+        },
+        method='POST' if payload is not None else 'GET'
+    )
+
+    try:
+        with urlopen(request, timeout=30) as response:
+            result = json.load(response)
+
+    except HTTPError as exc:
+        raise FulfillmentError(
+            f'EasyPost returned HTTP {exc.code}.'
+        ) from exc
+
+    except (OSError, ValueError) as exc:
+        raise FulfillmentError(
+            'Unable to communicate with EasyPost.'
+        ) from exc
+
+    if result.get('mode') != 'test':
+        raise FulfillmentError(
+            'Production shipping is not permitted.'
+        )
+
+    return result
+
+
+def create_shipment(redemption_id):
+    return easypost_request('/shipments', {
+        'shipment': {
+            'reference': f'team12-order-{redemption_id}',
+
+            'to_address': {
+                'name': 'Test Driver',
+                'street1': '179 N Harbor Dr',
+                'city': 'Redondo Beach',
+                'state': 'CA',
+                'zip': '90277',
+                'country': 'US'
+            },
+
+            'from_address': {
+                'name': 'Good Driver Incentive',
+                'street1': '417 Montgomery Street',
+                'city': 'San Francisco',
+                'state': 'CA',
+                'zip': '94104',
+                'country': 'US'
+            },
+
+            'parcel': {
+                'length': 10,
+                'width': 8,
+                'height': 4,
+                'weight': 16
+            }
+        }
+    })
+
+
+def submit_order(redemption_id, sponsor_id=None):
     conn = get_db_connection()
 
     try:
         with conn.cursor() as cur:
-
             cur.execute("""
-                SELECT
-                    r.redemption_id,
-                    r.sponsor_id,
-                    r.driver_id,
-                    r.status,
-                    r.product_name,
-                    r.points_spent,
-                    p.ggdeals_slug
-                FROM RewardRedemption r
-                JOIN ProductCatalog p
-                    ON p.product_id = r.product_id
-                WHERE r.redemption_id = %s
+                SELECT redemption_id, sponsor_id, status,
+                       provider_order_id, provider_name
+                FROM RewardRedemption
+                WHERE redemption_id = %s
                 FOR UPDATE
             """, (redemption_id,))
 
@@ -51,96 +113,84 @@ def submit_order(redemption_id, sponsor_id=None):
                 raise FulfillmentError('Order not found.')
 
             if order['status'] not in (
-                'Requested',
-                'Submitting'
+                'Requested', 'Submitting'
             ):
                 return order['status']
 
-            if not order['ggdeals_slug']:
-                raise FulfillmentError(
-                    'Order has no provider product reference.'
-                )
+            shipment_id = order['provider_order_id']
+
+            if shipment_id:
+                if order['provider_name'] != 'EasyPost (test)':
+                    raise FulfillmentError(
+                        'Order belongs to another provider.'
+                    )
+            else:
+                shipment = create_shipment(redemption_id)
+                shipment_id = shipment['id']
 
             cur.execute("""
                 UPDATE RewardRedemption
-                SET status = 'Submitting'
+                SET status = 'Submitting',
+                    provider_name = 'EasyPost (test)',
+                    provider_order_id = %s
                 WHERE redemption_id = %s
-            """, (redemption_id,))
+            """, (shipment_id, redemption_id))
 
         conn.commit()
-
-        payload = {
-            key: order[key]
-            for key in (
-                'redemption_id',
-                'sponsor_id',
-                'driver_id',
-                'product_name',
-                'ggdeals_slug',
-                'points_spent'
-            )
-        }
-
-        req = Request(
-            url,
-            data=json.dumps(payload).encode(),
-            headers={
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer ' + token,
-                'Idempotency-Key':
-                    'team12-order-' + str(redemption_id)
-            },
-            method='POST'
-        )
-
-        try:
-            with urlopen(req, timeout=10) as response:
-                result = json.load(response)
-
-            if (
-                not isinstance(result, dict)
-                or result.get('accepted') is not True
-                or not result.get('provider_order_id')
-            ):
-                raise ValueError(
-                    'Provider did not confirm acceptance.'
-                )
-
-        except (OSError, ValueError) as exc:
-            raise FulfillmentError(
-                'Provider acceptance could not be verified.'
-            ) from exc
-
-        status = (
-            'Fulfilled'
-            if result.get('delivered') is True
-            else 'Submitted'
-        )
 
         with conn.cursor() as cur:
+            cur.execute("""
+                SELECT status, provider_order_id
+                FROM RewardRedemption
+                WHERE redemption_id = %s
+                FOR UPDATE
+            """, (redemption_id,))
+
+            order = cur.fetchone()
+
+            if order['status'] != 'Submitting':
+                return order['status']
+
+            shipment = easypost_request(
+                '/shipments/' + order['provider_order_id']
+            )
+
+            if not shipment.get('tracking_code'):
+                rates = shipment.get('rates', [])
+
+                if not rates:
+                    raise FulfillmentError(
+                        'No shipping rates available.'
+                    )
+
+                rate = min(
+                    rates,
+                    key=lambda r: Decimal(r['rate'])
+                )
+
+                shipment = easypost_request(
+                    '/shipments/' + shipment['id'] + '/buy',
+                    {'rate': {'id': rate['id']}}
+                )
+
+            tracking_number = shipment.get('tracking_code')
+
+            if not tracking_number:
+                raise FulfillmentError(
+                    'EasyPost did not return a tracking number.'
+                )
 
             cur.execute("""
                 UPDATE RewardRedemption
-                SET
-                    status = %s,
-                    provider_order_id = %s,
-                    fulfilled_at = CASE
-                        WHEN %s = 'Fulfilled'
-                        THEN CURRENT_TIMESTAMP
-                        ELSE NULL
-                    END
+                SET status = 'Submitted',
+                    tracking_number = %s
                 WHERE redemption_id = %s
                   AND status = 'Submitting'
-            """, (
-                status,
-                str(result['provider_order_id'])[:255],
-                status,
-                redemption_id
-            ))
+            """, (tracking_number, redemption_id))
 
         conn.commit()
 
-        return status
+        return 'Submitted'
 
     except Exception:
         conn.rollback()
