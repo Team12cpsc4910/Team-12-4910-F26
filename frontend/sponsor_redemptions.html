@@ -49,7 +49,7 @@
             <a class="stat-card" href="#fulfilled">
                 <span class="stat-icon">{{ icon('badge-check', 22) }}</span>
                 <span class="stat-label">Fulfilled</span>
-                <strong class="stat-value">{{ done_orders | length }}</strong>
+                <strong class="stat-value">{{ orders | selectattr('status', 'equalto', 'Fulfilled') | list | length }}</strong>
                 <span class="stat-link">View history {{ icon('arrow-right', 16) }}</span>
             </a>
             <div class="stat-card">
@@ -108,7 +108,7 @@
         <!-- Already done -->
         <section class="panel dash-section" id="fulfilled" aria-labelledby="done-title">
             <div class="panel-heading">
-                <h2 id="done-title">{{ icon('badge-check', 20) }} Fulfilled <span class="count-pill">{{ done_orders | length }}</span></h2>
+                <h2 id="done-title">{{ icon('badge-check', 20) }} Order History<span class="count-pill">{{ done_orders | length }}</span></h2>
             </div>
 
             {% if done_orders %}
@@ -121,6 +121,8 @@
                             <th>Driver</th>
                             <th class="num">Points</th>
                             <th>Ordered</th>
+                            <th>Shipping provider</th>
+                            <th>Tracking number</th>
                             <th>Fulfilled</th>
                         </tr>
                     </thead>
@@ -131,7 +133,13 @@
                             <td data-label="Reward">{{ order.product_name }}</td>
                             <td data-label="Driver">{{ order.first_name }} {{ order.last_name }}</td>
                             <td data-label="Points" class="num">{{ '{:,}'.format(order.points_spent) }}</td>
-                            <td data-label="Ordered" class="date-cell">{{ when(order.redeemed_at) }}</td>
+                            <td data-label="Shipping provider">
+                                {{ order.provider_name or '—' }}
+                            </td>
+                            
+                            <td data-label="Tracking number" style="overflow-wrap: anywhere;">
+                                {{ order.tracking_number or '—' }}
+                            </td>
                             <td data-label="Fulfilled" class="date-cell">
                                 {% if order.fulfilled_at %}{{ when(order.fulfilled_at) }}{% else %}<span class="status {{ order.status | lower }}">{{ order.status }}</span>{% endif %}
                             </td>
