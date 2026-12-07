@@ -1,6 +1,6 @@
 CREATE TABLE Team12_DB.PointAwardConfig (
     sponsor_id INT NOT NULL,
-    points_per_award INT NOT NULL DEFAULT 10,
+    points_per_award INT NOT NULL DEFAULT 50,
     award_reason VARCHAR(255) NOT NULL DEFAULT 'Recurring performance award',
     `enabled` BOOLEAN NOT NULL DEFAULT TRUE,
     last_run_at DATETIME NULL,
