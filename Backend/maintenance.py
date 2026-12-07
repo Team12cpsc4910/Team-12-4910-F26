@@ -23,12 +23,20 @@ def run(catalog_only=False):
             sponsors = cur.fetchall()
 
             cur.execute("""
-                SELECT redemption_id
-                FROM RewardRedemption
-                WHERE status IN ('Requested', 'Submitting')
-                  AND redeemed_at <=
+                SELECT r.redemption_id
+                FROM RewardRedemption r
+                JOIN ProductCatalog p
+                    ON p.product_id = r.product_id
+                WHERE r.status IN ('Requested', 'Submitting')
+                  AND r.redeemed_at <=
                       NOW() - INTERVAL 15 MINUTE
-                ORDER BY redemption_id
+                  AND p.ggdeals_slug IS NOT NULL
+                  AND TRIM(p.ggdeals_slug) <> ''
+                  AND (
+                      r.provider_name IS NULL
+                      OR r.provider_name = 'EasyPost (test)'
+                  )
+                ORDER BY r.redemption_id
                 LIMIT 100
             """)
 
@@ -57,15 +65,20 @@ def run(catalog_only=False):
         return
         
     if (
-        os.getenv('FULFILLMENT_URL')
-        and os.getenv('FULFILLMENT_TOKEN')
+        os.getenv('EASYPOST_API_KEY')
+        and os.getenv('EASYPOST_MODE') == 'test'
     ):
 
         for order in orders:
 
             try:
-                submit_order(order['redemption_id'])
+                status = submit_order(order['redemption_id'])
 
+                logging.info(
+                    'EasyPost order %s: %s',
+                    order['redemption_id'],
+                    status
+                )
             except FulfillmentError:
                 logging.warning(
                     'Provider has not confirmed order %s',
