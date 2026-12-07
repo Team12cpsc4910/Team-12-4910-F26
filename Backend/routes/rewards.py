@@ -3,6 +3,7 @@ import json
 import os
 import re
 import secrets
+import logging
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import datetime, timezone
@@ -1509,7 +1510,12 @@ def refresh_catalog(sponsor_id, product_id=None):
                     point_value
                 )
 
-            except GameLookupError:
+            except GameLookupError as exc:
+                logging.warning(
+                    'Catalog API refresh failed for product %s: %s',
+                    product['product_id'],
+                    exc
+                )
                 if product_id is not None:
                     raise
                 continue
