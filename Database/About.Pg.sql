@@ -21,7 +21,6 @@ VALUES (
   12,
   10,
   '2026-11-30',
--- wasnt sure what date to use so i uded todays 
-  'Good Driver Insentive',
-  'An app that rewards truck drivers with points for good driving and points are redeamable for items in the catalog'
+  'Good Driver Incentive',
+  'An app that rewards truck drivers with points for good driving and points are redeemable for items in the catalog'
   );
