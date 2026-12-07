@@ -123,3 +123,11 @@ def create_account(data, role, *, allow_new_company=False, driver_status='Not Ap
             )
             return result['out'][0]
         
+    if role == 'Admin':
+        result = call_proc(
+            'CreateAdminAccount',
+            data['username'], data['email'], hashed,
+            data['first_name'], data['last_name'],
+            out_count=1,
+        )
+        return result['out'][0]
