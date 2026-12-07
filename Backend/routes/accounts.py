@@ -3,6 +3,7 @@ from accounts import create_account, AccountValidationError
 from database import get_db_connection
 from db_procs import call_proc
 from security import login_required, check_csrf
+import pymysql
 
 accounts_bp = Blueprint('accounts', __name__)
 
@@ -27,6 +28,16 @@ def account_form(admin_mode=False):
             return render_template('create_account.html', success=True, admin_mode=admin_mode, created_role=role), 201
         except AccountValidationError as exc:
             error = str(exc)
+        except pymysql.err.IntegrityError as exc:
+            if exc.args[0] == 1062:
+                if 'UserAccount.email' in str(exc):
+                    error = 'This email address is already registered.'
+                elif 'UserAccount.username' in str(exc):
+                    error = 'This username is already taken.'
+                else:
+                    error = 'An account with this information already exists.'
+            else:
+                raise
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
