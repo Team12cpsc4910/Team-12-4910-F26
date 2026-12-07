@@ -4,7 +4,11 @@ import sys
 
 from database import get_db_connection
 from routes.rewards import refresh_catalog
-from fulfillment import submit_order, FulfillmentError
+from fulfillment import (
+    submit_order,
+    refresh_shipping_status,
+    FulfillmentError
+)
 
 
 def run(catalog_only=False):
@@ -90,7 +94,40 @@ def run(catalog_only=False):
                     'Order maintenance failed for %s',
                     order['redemption_id']
                 )
+        conn = get_db_connection()
 
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT redemption_id
+                    FROM RewardRedemption
+                    WHERE provider_name = 'EasyPost (test)'
+                      AND status IN ('Submitted', 'Shipped')
+                      AND provider_order_id IS NOT NULL
+                """)
+
+                shipments = cur.fetchall()
+
+        finally:
+            conn.close()
+
+        for shipment in shipments:
+            try:
+                status = refresh_shipping_status(
+                    shipment['redemption_id']
+                )
+
+                logging.info(
+                    'EasyPost tracking for order %s: %s',
+                    shipment['redemption_id'],
+                    status
+                )
+
+            except Exception:
+                logging.exception(
+                    'Tracking update failed for order %s',
+                    shipment['redemption_id']
+                )
 
 if __name__ == '__main__':
     logging.basicConfig(
