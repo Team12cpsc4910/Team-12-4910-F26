@@ -17,6 +17,7 @@ from flask import Blueprint, abort, flash, g, redirect, request, render_template
 
 from database import get_db_connection
 from security import check_csrf, login_required
+from fulfillment import submit_order, FulfillmentError
 
 rewards_bp = Blueprint('rewards', __name__)
 
@@ -2065,25 +2066,56 @@ def sponsor_redemptions():
 def fulfill_redemption(redemption_id):
     require_role('Sponsor')
     check_csrf()
+
     conn = get_db_connection()
+
     try:
         with conn.cursor() as cur:
-            sponsor_id = sponsor_id_for_user(cur, g.user['user_id'])
+            sponsor_id = sponsor_id_for_user(
+                cur, g.user['user_id']
+            )
+
             if sponsor_id is None:
                 abort(403)
-            # The sponsor can only fulfill their own outstanding orders.
+
             cur.execute("""
-                UPDATE RewardRedemption
-                SET status = 'Fulfilled', fulfilled_at = CURRENT_TIMESTAMP
-                WHERE redemption_id = %s AND sponsor_id = %s AND status = 'Requested'
+                SELECT r.redemption_id
+                FROM RewardRedemption r
+                JOIN ProductCatalog p
+                    ON p.product_id = r.product_id
+                WHERE r.redemption_id = %s
+                  AND r.sponsor_id = %s
+                  AND r.status IN ('Requested', 'Submitting')
+                  AND r.redeemed_at <= NOW() - INTERVAL 15 MINUTE
+                  AND p.ggdeals_slug IS NOT NULL
+                  AND TRIM(p.ggdeals_slug) <> ''
+                  AND (
+                      r.provider_name IS NULL
+                      OR r.provider_name = 'EasyPost (test)'
+                  )
             """, (redemption_id, sponsor_id))
-            if cur.rowcount != 1:
-                abort(404)
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+
+            eligible = cur.fetchone()
+
     finally:
         conn.close()
-    flash(f'Reward #{redemption_id} marked fulfilled.', 'success')
+
+    if not eligible:
+        flash('This order is not yet eligible for shipping.', 'error')
+        return redirect('/sponsor/redemptions')
+
+    try:
+        status = submit_order(redemption_id, sponsor_id)
+
+        if status == 'Submitted':
+            flash(
+                f'Order #{redemption_id} submitted to EasyPost.',
+                'success'
+            )
+        else:
+            flash(f'Order status: {status}', 'error')
+
+    except FulfillmentError as exc:
+        flash(str(exc), 'error')
+
     return redirect('/sponsor/redemptions')
