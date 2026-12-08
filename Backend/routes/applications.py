@@ -57,11 +57,16 @@ def get_approved_applications(username):
                        a.state,
                        (SELECT MAX(l.datetime)
                         FROM DriverAppLog l
-                        WHERE l.app_id = a.app_id) AS decided
+                        WHERE l.app_id = a.app_id) AS decided,
+                       -- An approved application doesn't mean the driver is still a member:
+                       -- they may have been dropped since. 'Active' only for a current membership.
+                       ds.status AS membership_status
                 FROM DriverApp a
                 JOIN DriverUser d ON a.driver_id = d.driver_id
                 JOIN UserAccount u ON d.user_id = u.user_id
                 JOIN Sponsor s ON a.sponsor_id = s.sponsor_id
+                LEFT JOIN DriverSponsor ds
+                       ON ds.driver_id = a.driver_id AND ds.sponsor_id = a.sponsor_id
                 WHERE u.username = %s
                 AND LOWER(a.state) = 'approved'
                 ORDER BY a.app_id DESC

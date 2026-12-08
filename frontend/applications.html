@@ -46,12 +46,13 @@
       </div>
     {% endfor %}
 
-    {% if approved %}
+    {# Current memberships (same list as the sponsor switcher), not past approvals #}
+    {% if active_sponsors %}
       <div class="notice notice-success notice-with-icon" role="status">
         {{ icon('badge-check', 18) }}
         <span>You're in
-          {% for app in approved %}<strong>{{ app.sponsor_name }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}
-          {% if approved | length == 1 %}program{% else %}programs{% endif %}.
+          {% for s in active_sponsors %}<strong>{{ s.sponsor_name }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}
+          {% if active_sponsors | length == 1 %}program{% else %}programs{% endif %}.
         </span>
       </div>
     {% endif %}
@@ -77,7 +78,7 @@
           </ul>
         {% else %}
           <p class="empty-state">
-            You haven't applied to any sponsors yet.
+            {{ 'No pending applications.' if (approved or rejected) else "You haven't applied to any sponsors yet." }}
             <a href="/applications/new">Start an application</a>
           </p>
         {% endif %}
@@ -90,22 +91,35 @@
         {% if approved %}
           <ul class="app-list">
             {% for app in approved %}
+            {# Approved once doesn't mean still a member: only a current membership can be shopped #}
+            {% set is_member = app.membership_status == 'Active' %}
+            {% set is_current = is_member and active_sponsor and app.sponsor_id == active_sponsor.sponsor_id %}
             <li>
-              <span class="app-icon is-approved">{{ icon('building', 20) }}</span>
+              <span class="app-icon {{ 'is-approved' if is_member else 'is-muted' }}">{{ icon('building', 20) }}</span>
               <div class="app-info">
                 <strong>{{ app.sponsor_name }}</strong>
                 <small>
                   Approved {{ day(app.decided) }}
-                  {% if active_sponsor and app.sponsor_id == active_sponsor.sponsor_id %}
+                  {% if is_current %}
                     &middot; Currently browsing
-                  {% else %}
+                  {% elif is_member %}
                     &middot; Active membership
+                  {% elif app.membership_status == 'Inactive' %}
+                    &middot; You were dropped from this program
+                  {% else %}
+                    &middot; No longer a member
                   {% endif %}
                 </small>
               </div>
               <div class="app-side">
-                <span class="status approved">{{ app.state | capitalize }}</span>
-                {% if active_sponsor and app.sponsor_id == active_sponsor.sponsor_id %}
+                {% if is_member %}
+                  <span class="status approved">{{ app.state | capitalize }}</span>
+                {% else %}
+                  <span class="status dropped">{{ 'Dropped' if app.membership_status == 'Inactive' else 'Inactive' }}</span>
+                {% endif %}
+                {% if not is_member %}
+                  <a href="/applications/new" class="text-link">Apply again</a>
+                {% elif is_current %}
                   <a href="/driver/catalog" class="text-link">View catalog</a>
                 {% else %}
                   <form method="POST" action="/driver/switch-sponsor/{{ app.sponsor_id }}" class="inline-form">
